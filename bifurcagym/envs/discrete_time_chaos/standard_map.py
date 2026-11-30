@@ -63,14 +63,15 @@ class StandardMapCSCA(base_env.BaseEnvironment):
                  ) -> Tuple[chex.Array, chex.Array, EnvState, chex.Array, chex.Array, Dict[Any, Any]]:
         action = self.action_convert(input_action, params)
 
-        new_p = wrap(state.p + params.K * jnp.sin(state.theta) + action)
-        new_theta = wrap(state.theta + new_p)
-        new_state = EnvState(theta=new_theta, p=new_p, time=state.time + 1)
+        lift_p = state.p + params.K * jnp.sin(state.theta) + action
+        new_p = wrap(lift_p)
+        lift_theta = state.theta + new_p
+        new_state = EnvState(theta=wrap(lift_theta), p=new_p, time=state.time + 1)
 
         reward, done = self.reward_and_done_function(input_action, state, new_state, params, key)
 
         return (self.get_obs(new_state),
-                self.get_delta_obs(self.get_obs(state), self.get_obs(new_state), params),
+                self.get_obs(new_state.replace(theta=lift_theta, p=lift_p)) - self.get_obs(state),  # before wrapping
                 new_state,
                 reward,
                 done,

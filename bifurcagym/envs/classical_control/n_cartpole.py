@@ -95,7 +95,7 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         reward, done = self.reward_and_done_function(input_action, state, new_state, params, key)
 
         return (self.get_obs(new_state),
-                self.get_delta_obs(self.get_obs(state), self.get_obs(new_state), params),
+                self.get_obs(new_state.replace(thetas=new_q[1:])) - self.get_obs(state),  # rotations before wrapping
                 new_state,
                 reward,
                 done,

@@ -63,7 +63,7 @@ class PendulumCSDA(base_env.BaseEnvironment):
         reward, done = self.reward_and_done_function(input_action, state, new_state, params, key)
 
         return (self.get_obs(new_state),
-                self.get_delta_obs(self.get_obs(state), self.get_obs(new_state), params),
+                self.get_obs(new_state.replace(theta=unnorm_newth)) - self.get_obs(state),  # rotation before wrapping
                 new_state,
                 reward,
                 done,

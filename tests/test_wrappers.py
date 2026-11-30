@@ -283,12 +283,11 @@ def test_periodic_apply_delta_obs(env_name, cont_state, cont_action):
     assert np.all((np.asarray(nobs) >= low) & (np.asarray(nobs) < high) | ~periodic)
     period = high - low
 
-    # delta_obs is the shortest signed difference on periodic dims (no jump of a period across the wrap), differing
-    # from nobs - obs by whole periods, and nobs - obs bitwise on the other dims
+    # delta_obs is the change before the env wraps on periodic dims, so it differs from nobs - obs by whole periods,
+    # and it is nobs - obs bitwise on the other dims
     delta, raw = np.asarray(delta_obs), np.asarray(nobs - obs)
     np.testing.assert_array_equal(delta[:, ~periodic], raw[:, ~periodic])
     eps = _eps(delta_obs)
-    assert np.all((np.abs(delta) <= period / 2 * (1 + ULPS * eps)) | ~periodic), "periodic delta over half a period"
     whole_periods = (delta - raw) / period
     assert np.all((np.abs(whole_periods - np.round(whole_periods)) <= ULPS * eps * np.maximum(1, np.abs(raw) / period))
                   | ~periodic)
@@ -304,20 +303,50 @@ def test_periodic_apply_delta_obs(env_name, cont_state, cont_action):
     assert np.all((shifted >= low) & (shifted < high) | ~periodic)
 
 
-@pytest.mark.parametrize("env_name, obs, nobs, expected", [
-    ("Pendulum-v0", (3.13, 0.0), (-3.13, 0.0), (2 * np.pi - 6.26, 0.0)),  # anticlockwise across theta = pi
-    ("Pendulum-v0", (-3.13, 0.0), (3.13, 0.0), (6.26 - 2 * np.pi, 0.0)),  # clockwise
-    ("Pendulum-v0", (0.1, 5.0), (0.3, -5.0), (0.2, -10.0)),  # no crossing, theta_dot is not periodic
-    ("CatMap-v0", (0.99, 0.02), (0.01, 0.97), (0.02, -0.05)),  # across both edges of the unit torus
-])
-def test_get_delta_obs_across_the_wrap(env_name, obs, nobs, expected):
-    """The small physical change, not a jump of about a period, as a model of the transition should see it"""
+def _step_from_obs(env_name, obs, action=None):
     env, params = make_or_skip(env_name, True, True)
-    obs, nobs = jnp.asarray(obs), jnp.asarray(nobs)
-    delta = env.get_delta_obs(obs, nobs, params)
+    obs = jnp.asarray(obs, dtype=env.observation_space(params).dtype)
+    action = jnp.zeros(env.action_space(params).shape) if action is None else jnp.asarray(action)
+    nobs, delta, _, _, _, _ = env.step(action, env.get_state(obs, params), params, jrandom.key(0))
+    np.testing.assert_allclose(np.asarray(env.apply_delta_obs(obs, delta, params)), np.asarray(nobs), rtol=0,
+                               atol=1e-12)
+    return obs, np.asarray(nobs), np.asarray(delta)
 
-    np.testing.assert_allclose(np.asarray(delta), expected, rtol=0, atol=1e-12)
-    np.testing.assert_allclose(np.asarray(env.apply_delta_obs(obs, delta, params)), np.asarray(nobs), rtol=0, atol=1e-12)
+
+@pytest.mark.parametrize("theta, theta_dot", [(3.13, 5.0),  # anticlockwise across theta = pi
+                                              (-3.13, -5.0),  # clockwise
+                                              (0.1, 5.0),  # no crossing
+                                              ])
+def test_pendulum_delta_is_the_rotation(theta, theta_dot):
+    """theta's delta is theta_dot dt, the rotation, not a jump of 2 pi where the angle wraps"""
+    _, nobs, delta = _step_from_obs("Pendulum-v0", (theta, theta_dot))
+    np.testing.assert_allclose(delta[0], nobs[1] * 0.05, rtol=1e-12)  # no speed clip at these speeds
+
+
+def test_cartpole_delta_does_not_alias_fast_spins():
+    """
+    A spin of over half a turn in one step (dt = 0.1) is reported in full. The shortest signed difference would alias
+    it into a rotation the other way, random control reached 0.45 (CartPole) and 0.5 (NCartPole) of a turn per step
+    """
+    theta_dot = 40.0
+    _, nobs, delta = _step_from_obs("CartPole-v0", (0.0, 0.0, 3.0, theta_dot))
+    assert delta[2] > np.pi
+    lo, hi = sorted((theta_dot, nobs[3]))
+    assert 0.9 * lo * 0.1 < delta[2] < 1.1 * hi * 0.1, "the delta must be the integrated rotation"
+
+
+def test_map_deltas_are_the_lift():
+    """The change of each map's lift before wrapping: linear in (x, y, u) for the cat map, (p', K sin theta + u) for
+    the standard map, rather than a difference of wrapped points"""
+    x, y, u = 0.7, 0.6, (0.01, -0.02)
+    _, _, delta = _step_from_obs("CatMap-v0", (x, y), u)
+    np.testing.assert_allclose(delta, (x + y + u[0], x + u[1]), rtol=0, atol=1e-15)
+
+    env, params = make_or_skip("StandardMap-v0", True, True)
+    theta, p, u = 2.0, 3.0, 0.04
+    _, nobs, delta = _step_from_obs("StandardMap-v0", (theta, p), (u,))
+    np.testing.assert_allclose(delta[1], params.K * np.sin(theta) + u, rtol=0, atol=1e-15)
+    np.testing.assert_allclose(delta[0], nobs[1], rtol=0, atol=1e-15)  # theta moves by the new (wrapped) p
 
 
 @pytest.mark.parametrize("env_name, cont_state, cont_action", _periodic_cases())

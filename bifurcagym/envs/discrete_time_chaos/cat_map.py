@@ -59,14 +59,14 @@ class CatMapCSCA(base_env.BaseEnvironment):
                  ) -> Tuple[chex.Array, chex.Array, EnvState, chex.Array, chex.Array, Dict[Any, Any]]:
         action = self.action_convert(input_action, params)
 
-        new_x = jnp.mod(2 * state.x + state.y + action[0], 1.0)
-        new_y = jnp.mod(state.x + state.y + action[1], 1.0)
-        new_state = EnvState(x=new_x, y=new_y, time=state.time + 1)
+        lift_x = 2 * state.x + state.y + action[0]
+        lift_y = state.x + state.y + action[1]
+        new_state = EnvState(x=jnp.mod(lift_x, 1.0), y=jnp.mod(lift_y, 1.0), time=state.time + 1)
 
         reward, done = self.reward_and_done_function(input_action, state, new_state, params, key)
 
         return (self.get_obs(new_state),
-                self.get_delta_obs(self.get_obs(state), self.get_obs(new_state), params),
+                self.get_obs(new_state.replace(x=lift_x, y=lift_y)) - self.get_obs(state),  # the linear lift's change
                 new_state,
                 reward,
                 done,

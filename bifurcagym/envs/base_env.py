@@ -73,25 +73,7 @@ class BaseEnvironment(abc.ABC):
 
     @partial(jax.jit, static_argnums=(0,))
     def apply_delta_obs(self, obs: chex.Array, delta_obs: chex.Array, params: EnvParams) -> chex.Array:
-        """
-        Many model based methods use delta obs: it is nobs - obs, which requires a wraps for periodic envs
-        """
         return self.wrap_obs(obs + delta_obs, params)
-
-    def get_delta_obs(self, obs: chex.Array, nobs: chex.Array, params: EnvParams) -> chex.Array:
-        delta = nobs - obs
-        periodic_dim = getattr(self, "periodic_dim", None)
-        space = self.observation_space(params)
-
-        if periodic_dim is None or not isinstance(space, spaces.Box):
-            return delta
-
-        period = jnp.broadcast_to(jnp.asarray(space.high, dtype=delta.dtype) - jnp.asarray(space.low, dtype=delta.dtype),
-                                  delta.shape)
-        periodic = jnp.broadcast_to(jnp.asarray(periodic_dim, dtype=bool), delta.shape)
-        shortest = jnp.remainder(delta + period / 2, period) - period / 2
-
-        return jnp.where(periodic, shortest, delta)
 
     def wrap_obs(self, obs: chex.Array, params: EnvParams) -> chex.Array:
         periodic_dim = getattr(self, "periodic_dim", None)

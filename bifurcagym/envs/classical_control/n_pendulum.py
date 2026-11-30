@@ -70,10 +70,10 @@ class NPendulumCSDA(base_env.BaseEnvironment):
         xf = utils.integrate_explicit(self.dynamics_eom, state.time * self.dt, x0, action, self.dt, self.substeps,
                                       params, solver=self.solver)
 
-        new_theta = xf[:self.n_links]
+        unwrapped_theta = xf[:self.n_links]
         new_theta_dot = xf[self.n_links:]
 
-        new_theta = self._angle_normalise(new_theta)
+        new_theta = self._angle_normalise(unwrapped_theta)
         new_theta_dot = jnp.clip(new_theta_dot, -params.max_speed, params.max_speed)
 
         new_state = EnvState(theta=new_theta, theta_dot=new_theta_dot, time=state.time+1)
@@ -81,7 +81,7 @@ class NPendulumCSDA(base_env.BaseEnvironment):
         reward, done = self.reward_and_done_function(input_action, state, new_state, params, key)
 
         return (self.get_obs(new_state),
-                self.get_delta_obs(self.get_obs(state), self.get_obs(new_state), params),
+                self.get_obs(new_state.replace(theta=unwrapped_theta)) - self.get_obs(state),  # before wrapping
                 new_state,
                 reward,
                 done,

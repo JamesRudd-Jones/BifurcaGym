@@ -91,7 +91,7 @@ class BickleyJetFlowCSCA(base_env.BaseEnvironment):
         reward, done = self.reward_and_done_function(input_action, state, new_state, params, key)
 
         return (self.get_obs(new_state),
-                self.get_delta_obs(self.get_obs(state), self.get_obs(new_state), params),
+                self.get_obs(new_state.replace(x=new_state_arr[0])) - self.get_obs(state),  # x before wrapping
                 new_state,
                 reward,
                 done,

@@ -104,7 +104,7 @@ class ABCFlowCSCA(base_env.BaseEnvironment):
         obs_t = self.get_obs(state)
 
         return (obs_tp1,
-                self.get_delta_obs(obs_t, obs_tp1, params),
+                self.get_obs(new_state.replace(x=new_state_arr[0], y=new_state_arr[1], z=new_state_arr[2])) - obs_t,
                 new_state,
                 reward,
                 done,
