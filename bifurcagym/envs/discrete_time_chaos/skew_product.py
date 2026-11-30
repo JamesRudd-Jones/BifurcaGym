@@ -157,11 +157,13 @@ class SkewProductCSCA(base_env.BaseEnvironment):
         return spaces.Box(-params.maximum_max_control, params.maximum_max_control, shape=(1,), dtype=jnp.float64)
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
-        # Uncontrolled x stays in [0.19, 1.6], controlled it can be driven negative, so the box allows both
-        if self.observe_driver:
-            return spaces.Box(jnp.array((-2.0, 0.0)), jnp.array((2.0, 1.0)), (2,), dtype=jnp.float64)
+        x_low = -params.maximum_max_control / (1.0 - params.a)
+        x_high = (1.0 + params.maximum_max_control) / (1.0 - params.a)
 
-        return spaces.Box(-2.0, 2.0, (1,), dtype=jnp.float64)
+        if self.observe_driver:
+            return spaces.Box(jnp.array((x_low, 0.0)), jnp.array((x_high, 1.0)), (2,), dtype=jnp.float64)
+
+        return spaces.Box(jnp.array((x_low,)), jnp.array((x_high,)), (1,), dtype=jnp.float64)
 
 
 class SkewProductCSDA(SkewProductCSCA):

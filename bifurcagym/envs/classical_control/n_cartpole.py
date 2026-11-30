@@ -301,10 +301,10 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         return spaces.Discrete(len(self.action_array))
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
-        high = jnp.concatenate((jnp.array((params.maximum_x_threshold, 15.0)),
+        high = jnp.concatenate((jnp.array((1.5 * params.maximum_x_threshold, 15.0)),
                                 jnp.tile(jnp.array((jnp.pi,)), self.num_poles),
                                 jnp.tile(jnp.array((25.0 * (self.num_poles + 1),)), self.num_poles)))
-        return spaces.Box(-high, high, (2 + self.num_poles * 2,), dtype=jnp.float32)
+        return spaces.Box(-high, high, (2 + self.num_poles * 2,))
 
 
 class NCartPoleCSCA(NCartPoleCSDA):

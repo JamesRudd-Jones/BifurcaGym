@@ -22,7 +22,7 @@ class EnvParams:
     C: float = 1.0
 
     max_speed: float = 0.2
-    maximum_max_speed: float = struct.field(False, default=0.2)  # maximum to ensure correct scaling
+    maximum_max_speed: float = struct.field(False, default=0.2)
 
 
 class ABCFlowCSCA(base_env.BaseEnvironment):
@@ -56,7 +56,7 @@ class ABCFlowCSCA(base_env.BaseEnvironment):
 
         # ABC is typically defined on [0, 2π)^3 with periodic boundaries (torus)
         self.L: float = 2.0 * jnp.pi
-        # TODO should this be similar to other periodic bounds definitions? as in cartpole etc
+        self.periodic_dim: chex.Array = jnp.ones(3)  # all three obs dims wrap on [0, L)
 
         self.goal_state: chex.Array = jnp.array((1.7, 4.2, 2.9))  # any point in [0, 2π)^3
         self.goal_radius: float = 0.25

@@ -2,6 +2,7 @@ import jax
 import jax.numpy as jnp
 import jax.random as jrandom
 from bifurcagym.envs import base_env
+from bifurcagym.envs import utils
 from bifurcagym import spaces
 from flax import struct
 from typing import Any, Dict, Tuple
@@ -36,7 +37,7 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
     Control action perturbs parameter u: u_eff = u + a (clipped), where u is the Ikeda parameter.
     """
 
-    def __init__(self, **env_kwargs):
+    def __init__(self, target_period: int = 1, **env_kwargs):
         super().__init__(**env_kwargs)
 
         self.horizon: int = 200
@@ -53,9 +54,26 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
         self.fixed_point: chex.Array = jnp.array((0.532754622941, 0.246896772711), dtype=jnp.float64)
         self.reward_scale: float = 1.0  # mean distance of the uncontrolled attractor from the fixed point
 
+        self.target_period: int = target_period
+        if target_period > 1:
+            self._periodic_orbit, self.reward_scale = utils.find_periodic_target(
+                lambda s: self._map(s, self.default_params), target_period, self.fixed_point + 1e-3)
+
     @property
     def default_params(self) -> EnvParams:
         return EnvParams()
+
+    @staticmethod
+    def _map(s: chex.Array, params: EnvParams) -> chex.Array:
+        u = jnp.clip(params.u_param, params.u_min, params.u_max)
+        tau = params.k - params.p / (1.0 + s[0] ** 2 + s[1] ** 2)
+
+        return jnp.array((1.0 + u * (s[0] * jnp.cos(tau) - s[1] * jnp.sin(tau)),
+                          u * (s[0] * jnp.sin(tau) + s[1] * jnp.cos(tau))))
+
+    def target_orbit(self, params: EnvParams) -> chex.Array:
+        """The points to suppress onto, (k, 2)"""
+        return self.fixed_point[None] if self.target_period == 1 else self._periodic_orbit
 
     def step_env(self,
                  input_action: chex.Numeric,
@@ -107,8 +125,8 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        err = jnp.array((state_tp1.x, state_tp1.y)) - self.fixed_point
-        reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
+        distance = utils.distance_to_orbit(jnp.array((state_tp1.x, state_tp1.y)), self.target_orbit(params))
+        reward = jnp.exp(-distance / self.reward_scale)
 
         time_done = state_tp1.time >= self.max_steps_in_ep
 
@@ -146,8 +164,9 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
         ax.set_ylabel("Y")
         ax.grid(True, linestyle='--', alpha=0.6)
 
-        fixed_pt = np.asarray(self.fixed_point)
-        ax.plot(fixed_pt[0], fixed_pt[1], 'kx', markersize=10, label="Fixed Point", zorder=3)
+        target = np.asarray(self.target_orbit(params))
+        ax.plot(target[:, 0], target[:, 1], 'kx', markersize=10,
+                label="Fixed Point" if self.target_period == 1 else f"Period {self.target_period} Orbit", zorder=3)
 
         line, = ax.plot([], [], color='blue', linestyle='-', lw=1.0, alpha=0.5, zorder=1)
         dot, = ax.plot([], [], color='red', marker='o', markersize=6, zorder=2)
@@ -179,10 +198,8 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
         return spaces.Box(-params.maximum_max_control, params.maximum_max_control, shape=(1,), dtype=jnp.float64)
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
-        bound = 1.0 / (1.0 - params.u_max) + 1.0  # Added a tiny buffer
-
-        low = jnp.array([-bound, -bound], dtype=jnp.float64)
-        high = jnp.array([bound, bound], dtype=jnp.float64)
+        low = jnp.array([-6.0, -4.0], dtype=jnp.float64)
+        high = jnp.array([8.0, 10.0], dtype=jnp.float64)
 
         return spaces.Box(low=low, high=high, shape=(2,), dtype=jnp.float64)
 

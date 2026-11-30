@@ -57,6 +57,7 @@ class BickleyJetFlowCSCA(base_env.BaseEnvironment):
         self.y_bounds: chex.Array = jnp.array((-3.0, 3.0))
         self.goal_state: chex.Array = jnp.array((6.0, -2.0))
         self.x_len: chex.Array = self.x_bounds[1] - self.x_bounds[0]
+        self.periodic_dim: chex.Array = jnp.array((1, 0, 0))
 
     @property
     def default_params(self) -> EnvParams:

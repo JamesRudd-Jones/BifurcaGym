@@ -2,6 +2,7 @@ import jax
 import jax.numpy as jnp
 import jax.random as jrandom
 from bifurcagym.envs import base_env
+from bifurcagym.envs import utils
 from bifurcagym import spaces
 from flax import struct
 from typing import Any, Dict, Tuple
@@ -31,7 +32,7 @@ class EnvParams:
 
 class LoziMapCSCA(base_env.BaseEnvironment):
 
-    def __init__(self, **env_kwargs):
+    def __init__(self, target_period: int = 1, **env_kwargs):
         super().__init__(**env_kwargs)
 
         self.horizon: int = 200
@@ -49,9 +50,21 @@ class LoziMapCSCA(base_env.BaseEnvironment):
         self.random_start_range_upper: chex.Array = jnp.array((0.8, 0.4))
         self.reward_scale: float = 0.65
 
+        self.target_period: int = target_period
+        if target_period > 1:
+            self._periodic_orbit, self.reward_scale = utils.find_periodic_target(
+                lambda s: self._map(s, self.default_params), target_period, self.default_params.fixed_point + 1e-3)
+
     @property
     def default_params(self) -> EnvParams:
         return EnvParams()
+
+    @staticmethod
+    def _map(s: chex.Array, params: EnvParams) -> chex.Array:
+        return jnp.array((1 - params.init_a * jnp.abs(s[0]) + s[1], params.init_b * s[0]))
+
+    def target_orbit(self, params: EnvParams) -> chex.Array:
+        return params.fixed_point[None] if self.target_period == 1 else self._periodic_orbit
 
     def step_env(self,
                  input_action: chex.Numeric,
@@ -95,8 +108,8 @@ class LoziMapCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        err = jnp.array((state_tp1.x, state_tp1.y)) - params.fixed_point
-        reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
+        distance = utils.distance_to_orbit(jnp.array((state_tp1.x, state_tp1.y)), self.target_orbit(params))
+        reward = jnp.exp(-distance / self.reward_scale)
 
         boundary_done = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y))) > 1e3
 
@@ -132,8 +145,9 @@ class LoziMapCSCA(base_env.BaseEnvironment):
         ax.set_ylabel("Y")
         ax.grid(True, linestyle='--', alpha=0.6)
 
-        fixed_pt = np.asarray(params.fixed_point)
-        ax.plot(fixed_pt[0], fixed_pt[1], 'kx', markersize=10, label="Fixed Point", zorder=3)
+        target = np.asarray(self.target_orbit(params))
+        ax.plot(target[:, 0], target[:, 1], 'kx', markersize=10,
+                label="Fixed Point" if self.target_period == 1 else f"Period {self.target_period} Orbit", zorder=3)
 
         line, = ax.plot([], [], color='blue', linestyle='-', lw=1.0, alpha=0.5, zorder=1)
         dot, = ax.plot([], [], color='red', marker='o', markersize=6, zorder=2)
@@ -166,7 +180,6 @@ class LoziMapCSCA(base_env.BaseEnvironment):
         return spaces.Box(-high, high, shape=(2,), dtype=jnp.float64)
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
-        # The attractor spans x in [-1.28, 1.34], y in [-0.64, 0.67]
         return spaces.Box(jnp.array((-1.4, -0.7)), jnp.array((1.4, 0.7)), (2,), dtype=jnp.float64)
 
 

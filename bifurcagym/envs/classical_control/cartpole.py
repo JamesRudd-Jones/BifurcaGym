@@ -246,10 +246,10 @@ class CartPoleCSDA(base_env.BaseEnvironment):
         return spaces.Discrete(len(self.action_array))
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
-        high = jnp.array([params.maximum_x_threshold,
-                          params.maximum_x_threshold,
-                          3.14159,
-                          25.0])
+        high = jnp.array([1.5 * params.maximum_x_threshold,
+                          10.0,
+                          jnp.pi,
+                          35.0])
         return spaces.Box(-high, high, (4,))
 
 

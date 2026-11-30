@@ -266,7 +266,7 @@ class NPendulumCSDA(base_env.BaseEnvironment):
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
         high = jnp.concatenate([jnp.ones((self.n_links,)) * jnp.pi, jnp.ones((self.n_links,)) * params.maximum_max_speed])
-        return spaces.Box(-high, high, (2 * self.n_links,), dtype=jnp.float32)
+        return spaces.Box(-high, high, (2 * self.n_links,))
 
 
 class NPendulumCSCA(NPendulumCSDA):

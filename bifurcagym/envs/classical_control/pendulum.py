@@ -159,7 +159,7 @@ class PendulumCSDA(base_env.BaseEnvironment):
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
         high = jnp.array([jnp.pi, params.maximum_max_speed])
-        return spaces.Box(-high, high, (2,), dtype=jnp.float32)
+        return spaces.Box(-high, high, (2,))
 
 
 class PendulumCSCA(PendulumCSDA):

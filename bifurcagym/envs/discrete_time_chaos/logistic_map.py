@@ -2,6 +2,7 @@ import jax
 import jax.numpy as jnp
 import jax.random as jrandom
 from bifurcagym.envs import base_env
+from bifurcagym.envs import utils
 from bifurcagym import spaces
 from flax import struct
 from typing import Any, Dict, Tuple
@@ -27,7 +28,7 @@ class EnvParams:
 
 class LogisticMapCSCA(base_env.BaseEnvironment):
 
-    def __init__(self, init_r: float=3.8, **env_kwargs):
+    def __init__(self, init_r: float=3.8, target_period: int = 1, **env_kwargs):
         super().__init__(**env_kwargs)
 
         self.discretisation: int = 100 + 1
@@ -46,9 +47,23 @@ class LogisticMapCSCA(base_env.BaseEnvironment):
 
         self.init_r: float = init_r  # default for params.init_r, e.g. 2.5 (period 1), 3.1 (period 2), 4.0 (fully chaotic)
 
+        self.target_period: int = target_period
+        if target_period > 1:
+            start = jnp.atleast_1d(self.default_params.fixed_point) + 1e-3
+            self._periodic_orbit, _ = utils.find_periodic_target(lambda s: self._map(s, self.default_params),
+                                                                 target_period, start)
+
     @property
     def default_params(self) -> EnvParams:
         return EnvParams(init_r=self.init_r)
+
+    @staticmethod
+    def _map(s: chex.Array, params: EnvParams) -> chex.Array:
+        return params.init_r * s * (1 - s)
+
+    def target_orbit(self, params: EnvParams) -> chex.Array:
+        """The points to suppress onto, (k, 1)"""
+        return jnp.atleast_1d(params.fixed_point)[None] if self.target_period == 1 else self._periodic_orbit
 
     def step_env(self,
                  input_action: chex.Numeric,
@@ -95,7 +110,7 @@ class LogisticMapCSCA(base_env.BaseEnvironment):
         As per the paper titled: Optimal chaos control through reinforcement learning
         "https://pubs.aip.org/aip/cha/article/9/3/775/136623/Optimal-chaos-control-through-reinforcement"
         """
-        reward = -jnp.abs(state_tp1.x - params.fixed_point) ** 2
+        reward = -utils.distance_to_orbit(jnp.atleast_1d(state_tp1.x), self.target_orbit(params)) ** 2
 
         done = state_tp1.time >= self.max_steps_in_ep
 
@@ -128,8 +143,9 @@ class LogisticMapCSCA(base_env.BaseEnvironment):
         ax.set_ylabel("State (x)")
         ax.grid(True, linestyle='--', alpha=0.6)
 
-        fixed_pt = float(params.fixed_point)
-        ax.axhline(fixed_pt, color='k', linestyle='--', lw=1.5, label="Fixed Point", zorder=1)
+        for i, point in enumerate(np.asarray(self.target_orbit(params))[:, 0]):
+            label = "Fixed Point" if self.target_period == 1 else f"Period {self.target_period} Orbit"
+            ax.axhline(point, color='k', linestyle='--', lw=1.5, label=label if i == 0 else None, zorder=1)
 
         line, = ax.plot([], [], color='blue', linestyle='-', lw=1.0, alpha=0.7, marker='.', markersize=4, zorder=2)
         dot, = ax.plot([], [], color='red', marker='o', markersize=6, zorder=3)

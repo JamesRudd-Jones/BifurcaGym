@@ -191,8 +191,8 @@ class ChuaCSCA(base_env.BaseEnvironment):
         return spaces.Box(-params.maximum_max_control, params.maximum_max_control, shape=(self.num_actions,), dtype=jnp.float64)
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
-        # Rossler is unbounded in principle so giving wide bounds  # TODO unsure how to fix this for normalisation
-        return spaces.Box(-1e6, 1e6, shape=(3,), dtype=jnp.float64)
+        high = jnp.array((3.0, 0.6, 5.0), dtype=jnp.float64)
+        return spaces.Box(-high, high, shape=(3,), dtype=jnp.float64)
 
 
 class ChuaCSDA(ChuaCSCA):
