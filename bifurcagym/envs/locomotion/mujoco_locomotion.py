@@ -133,8 +133,11 @@ class HopperCSCA(base_env.BaseEnvironment):
 
         reward, done = self.reward_and_done_function(input_action, state, new_state, params, key)
 
+        # get_obs wraps the pitch itself, so its change comes from the unwrapped qpos (the rotation before wrapping)
+        delta_obs = (self.get_obs(new_state) - self.get_obs(state)).at[1].set(qpos[2] - state.qpos[2])
+
         return (self.get_obs(new_state),
-                self.get_delta_obs(self.get_obs(state), self.get_obs(new_state), params),
+                delta_obs,
                 new_state,
                 reward,
                 done,
