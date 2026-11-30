@@ -570,7 +570,10 @@ def classify_dynamics(env,
     tolerance = np.maximum(n_stderr * np.asarray(spectrum.stderr), rtol * np.max(np.abs(exponents)))
     n_positive = int(np.sum(exponents > tolerance))
     n_zero = int(np.sum(np.abs(exponents) <= tolerance))
-    conservative = bool(full_spectrum and abs(exponents.sum()) <= np.sqrt(np.sum(tolerance ** 2)) + 1e-12)
+
+    # The sum is the mean log |det J|
+    sum_tolerance = n_stderr * np.sqrt(np.sum(np.asarray(spectrum.stderr) ** 2)) + 1e-3 * np.max(np.abs(exponents))
+    conservative = bool(full_spectrum and abs(exponents.sum()) <= sum_tolerance + 1e-12)
 
     period = None
     if not bounded:
@@ -1018,9 +1021,17 @@ _TABLE_COLUMNS = (("Env", lambda s: s.env_id),
                   )
 
 
+def _capitalise(cell: str) -> str:
+    if cell == "n/a":
+        return "N/A"
+
+    return cell[:1].upper() + cell[1:]
+
+
 def spec_table(specs: list[EnvSpec], fmt: str = "markdown") -> str:
     headers = [name for name, _ in _TABLE_COLUMNS]
     rows = [[str(getter(spec)) for _, getter in _TABLE_COLUMNS] for spec in specs]
+    rows = [row[:1] + [_capitalise(cell) for cell in row[1:7]] + row[7:] for row in rows]
 
     if fmt == "markdown":
         lines = ["| " + " | ".join(headers) + " |",
