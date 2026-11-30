@@ -1,5 +1,6 @@
 import jax
 import jax.numpy as jnp
+import numpy as np
 import chex
 from typing import Callable
 
@@ -167,6 +168,82 @@ def integrate_semilinear(linear: chex.Array, nonlinear: Callable, t0: float, x0:
 
 # # # Other utils
 ########################################################################################################################
+def find_periodic_target(f: Callable[[chex.Array], chex.Array],
+                         period: int,
+                         start: chex.Array,
+                         n_attractor: int = 20_000,
+                         n_transient: int = 1_000,
+                         n_seeds: int = 2_000,
+                         newton_iters: int = 60,
+                         ) -> tuple[chex.Array, float]:
+    """
+    An unstable orbit of minimal period that lies on the attractor of the uncontrolled map. Newton on f^k(x) - x from
+    points of the attractor, then keep the roots that:
+    - converged (a real orbit),
+    - have minimal period exactly k (not a fixed point or a period 2 orbit when k = 4),
+    - are unstable (|leading multiplier of D f^k| > 1), otherwise there is nothing to suppress,
+    - lie on the attractor (every point within 1% of its extent of the uncontrolled orbit).
+    """
+    if period < 2:
+        raise ValueError(f"period must be at least 2 (period 1 is each env's fixed point target), got {period}.")
+
+    def f_k(x):
+        return jax.lax.fori_loop(0, period, lambda _, y: f(y), x)
+
+    def orbit_from(x):
+        return jax.lax.scan(lambda y, _: (f(y), y), x, None, period)[1]
+
+    def burn(x, _):
+        return f(x), None
+
+    x0, _ = jax.lax.scan(burn, jnp.asarray(start), None, n_transient)
+    attractor = np.asarray(jax.lax.scan(lambda y, _: (f(y), y), x0, None, n_attractor)[1])
+    extent = float(np.linalg.norm(attractor.max(axis=0) - attractor.min(axis=0)))
+
+    seeds = attractor[np.linspace(0, n_attractor - 1, n_seeds).astype(int)]
+    roots = jax.vmap(lambda z: _newton(lambda x: f_k(x) - x, z, newton_iters))(jnp.asarray(seeds))
+    residuals = np.asarray(jax.vmap(lambda x: jnp.linalg.norm(f_k(x) - x))(roots))
+    orbits = np.asarray(jax.vmap(orbit_from)(roots))
+    jacobians = np.asarray(jax.vmap(jax.jacfwd(f_k))(roots))
+
+    tol = 10 * np.sqrt(np.finfo(np.asarray(roots).dtype).eps) * max(extent, 1.0)
+    valid = np.isfinite(residuals) & (residuals < tol) & np.all(np.isfinite(jacobians), axis=(1, 2))
+
+    for divisor in [j for j in range(1, period) if period % j == 0]:
+        valid &= np.linalg.norm(orbits[:, divisor] - orbits[:, 0], axis=-1) > 1e3 * tol
+
+    multipliers = np.full(len(roots), np.inf)
+    multipliers[valid] = np.max(np.abs(np.linalg.eigvals(jacobians[valid])), axis=-1)
+    valid &= multipliers > 1 + 1e-6
+
+    candidates = {}
+    for i in np.flatnonzero(valid):
+        start_index = np.lexsort(orbits[i].T[::-1])[0]
+        orbit = np.roll(orbits[i], -start_index, axis=0)
+
+        if tuple(np.round(orbit[0], 6)) in candidates:
+            continue
+
+        distances = np.min(np.linalg.norm(attractor[None, :, :] - orbit[:, None, :], axis=-1), axis=1)
+
+        if np.all(distances < 0.01 * extent):
+            candidates.setdefault(tuple(np.round(orbit[0], 6)), (multipliers[i], orbit))
+
+    if not candidates:
+        raise ValueError(f"No unstable period {period} orbit found on the attractor, the map may have none at these "
+                         f"parameters (e.g. the logistic map has no period 3 orbit below r = 1 + sqrt(8)).")
+
+    _, orbit = min(candidates.values(), key=lambda candidate: candidate[0])
+    target = jnp.asarray(orbit)
+    reward_scale = float(np.mean(np.min(np.linalg.norm(attractor[:, None, :] - orbit[None, :, :], axis=-1), axis=1)))
+
+    return target, reward_scale
+
+
+def distance_to_orbit(point: chex.Array, orbit: chex.Array) -> chex.Array:
+    return jnp.min(jnp.linalg.norm(orbit - point, axis=-1))
+
+
 def newton_solve_2d(F: Callable[[chex.Array], chex.Array], x0: chex.Array, iters: int = 40, tol: float = 1e-10,
                     damping: float = 1.0) -> chex.Array:
     """
