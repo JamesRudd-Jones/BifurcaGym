@@ -1,92 +1,83 @@
+import dataclasses
 import jax
+import jax.numpy as jnp
 import jax.random as jrandom
 from functools import partial
 import chex
 from typing import Any, Dict, Tuple
 from bifurcagym.envs import EnvParams
 from flax import struct
-import dataclasses
 
 
 @struct.dataclass
 class MetricsEnvState:
     env_state: Any
-    episode_lengths: int
-    episode_returns: float
-    returned_episode_lengths: int
-    returned_episode_returns: float
-    timestep: int
+    episode_returns: chex.Array
+    episode_lengths: chex.Array
+    returned_episode_returns: chex.Array
+    returned_episode_lengths: chex.Array
+    window_reward_sum: chex.Array
+    returned_window_mean_reward: chex.Array
+    timestep: chex.Array
+
+    def __getattr__(self, name):
+        if name == "env_state" or name.startswith("__"):
+            raise AttributeError(name)
+
+        return getattr(self.env_state, name)
 
 
-# Global cache to prevent re-registering identical dataclasses with JAX/Flax
-_AUGMENTED_STATE_CACHE = {}
+def _replace(self, **updates):
+    own = {f.name for f in dataclasses.fields(self)}
+    outer = {k: v for k, v in updates.items() if k in own}
+    inner = {k: v for k, v in updates.items() if k not in own}
+
+    if inner:
+        outer["env_state"] = outer.get("env_state", self.env_state).replace(**inner)
+
+    return dataclasses.replace(self, **outer)
 
 
-def create_augmented_state_class(base_state_instance):
-    base_cls = type(base_state_instance)
-
-    if base_cls in _AUGMENTED_STATE_CACHE:
-        return _AUGMENTED_STATE_CACHE[base_cls]
-
-    base_fields = dataclasses.fields(base_cls)
-
-    metrics_fields = [("episode_lengths", int, dataclasses.field(default=0)),
-                      ("episode_returns", float, dataclasses.field(default=0.0)),
-                      ("returned_episode_lengths", int, dataclasses.field(default=0)),
-                      ("returned_episode_returns", float, dataclasses.field(default=0.0)),
-                      ("timestep", int, dataclasses.field(default=0)),
-                      ]
-
-    annotations = {}
-    namespace = {}
-    for f in base_fields:
-        annotations[f.name] = f.type
-
-        if f.default is not dataclasses.MISSING:
-            namespace[f.name] = dataclasses.field(default=f.default, metadata=f.metadata)
-
-        elif f.default_factory is not dataclasses.MISSING:
-            namespace[f.name] = dataclasses.field(default_factory=f.default_factory, metadata=f.metadata)
-
-        elif f.metadata:
-            namespace[f.name] = dataclasses.field(metadata=f.metadata)
-
-    for name, field_type, field in metrics_fields:
-        annotations[name] = field_type
-        namespace[name] = field
-
-    namespace["__annotations__"] = annotations
-
-    DynamicState = struct.dataclass(type(f"Augmented_{base_cls.__name__}", (), namespace))
-
-    _AUGMENTED_STATE_CACHE[base_cls] = DynamicState
-
-    return DynamicState
+MetricsEnvState.replace = _replace
 
 
 class MetricsWrapper(object):
     """
-        Logs env metrics for later use, greatly inspired by the following from PureJAXRL
-        https://github.com/luchris429/purejaxrl/blob/main/purejaxrl/wrappers.py
+    Logs returns for later use, inspired by PureJAXRL's LogWrapper
+    https://github.com/luchris429/purejaxrl/blob/main/purejaxrl/wrappers.py
+
+    - episodic, on every done: returned_episode_returns and returned_episode_lengths, with returned_episode flagging
+      the steps they are new on;
+    - windowed, whether or not episodes end metrics are given, so continuing tasks with no time limit are logged too:
+      returned_window_mean_reward, flagged by returned_window.
+      e.g. things like average reward tasks etc
     """
 
-    def __init__(self, wrapped_metrics_env):
+    def __init__(self, wrapped_metrics_env, window: int = 1000):
+        if window < 1:
+            raise ValueError(f"The metrics window must be at least one step, got {window}.")
+
         self._wrapped_metrics_env = wrapped_metrics_env
-
-        _, sample_env_state = self._wrapped_metrics_env.reset(self._wrapped_metrics_env.default_params, jrandom.key(0))
-        self._base_env_cls = type(sample_env_state)
-        self._base_fields = {f.name for f in dataclasses.fields(self._base_env_cls)}
-
-        # Create flat augmented state class specific to this sub-env
-        self.StateCls = create_augmented_state_class(sample_env_state)
+        self.window: int = window
 
     @property
     def wrapped_metrics_env(self):
         return self._wrapped_metrics_env
 
-    def _to_base_env_state(self, augmented_state) -> Any:
-        base_kwargs = {name: getattr(augmented_state, name) for name in self._base_fields}
-        return self._base_env_cls(**base_kwargs)
+    @staticmethod
+    def _fresh(env_state) -> MetricsEnvState:
+        zero_float = jnp.zeros((), dtype=jax.dtypes.canonicalize_dtype(jnp.float64))
+        zero_int = jnp.zeros((), dtype=jax.dtypes.canonicalize_dtype(jnp.int64))
+
+        return MetricsEnvState(env_state=env_state,
+                               episode_returns=zero_float,
+                               episode_lengths=zero_int,
+                               returned_episode_returns=zero_float,
+                               returned_episode_lengths=zero_int,
+                               window_reward_sum=zero_float,
+                               returned_window_mean_reward=zero_float,
+                               timestep=zero_int,
+                               )
 
     @partial(jax.jit, static_argnums=(0,))
     def step(self,
@@ -95,50 +86,70 @@ class MetricsWrapper(object):
              params: EnvParams,
              key: chex.PRNGKey,
              ) -> Tuple[chex.Array, chex.Array, MetricsEnvState, chex.Array, chex.Array, Dict[Any, Any]]:
-        base_env_state = self._to_base_env_state(state)
+        obs, delta_obs, env_state, reward, done, info = self._wrapped_metrics_env.step(action,
+                                                                                       state.env_state,
+                                                                                       params,
+                                                                                       key)
 
-        obs, delta_obs, nenv_state, reward, done, info = self._wrapped_metrics_env.step(action,
-                                                                                        base_env_state,
-                                                                                        params,
-                                                                                        key
-                                                                                        )
+        episode_return = state.episode_returns + reward
+        episode_length = state.episode_lengths + 1
+        timestep = state.timestep + 1
+        window_sum = state.window_reward_sum + reward
+        window_done = timestep % self.window == 0
 
-        new_episode_return = state.episode_returns + reward
-        new_episode_length = state.episode_lengths + 1
-
-        new_base_kwargs = {name: getattr(nenv_state, name) for name in self._base_fields}
-
-        new_state = self.StateCls(
-            **new_base_kwargs,
-            episode_lengths=new_episode_length * (1 - done),
-            episode_returns=new_episode_return * (1 - done),
-            returned_episode_lengths=state.returned_episode_lengths * (1 - done) + new_episode_length * done,
-            returned_episode_returns=state.returned_episode_returns * (1 - done) + new_episode_return * done,
-            timestep=state.timestep + 1,
+        new_state = MetricsEnvState(
+            env_state=env_state,
+            episode_returns=jnp.where(done, 0.0, episode_return).astype(state.episode_returns.dtype),
+            episode_lengths=jnp.where(done, 0, episode_length).astype(state.episode_lengths.dtype),
+            returned_episode_returns=jnp.where(done, episode_return,
+                                               state.returned_episode_returns).astype(state.episode_returns.dtype),
+            returned_episode_lengths=jnp.where(done, episode_length,
+                                               state.returned_episode_lengths).astype(state.episode_lengths.dtype),
+            window_reward_sum=jnp.where(window_done, 0.0, window_sum).astype(state.window_reward_sum.dtype),
+            returned_window_mean_reward=jnp.where(window_done, window_sum / self.window,
+                                                  state.returned_window_mean_reward
+                                                  ).astype(state.returned_window_mean_reward.dtype),
+            timestep=timestep,
         )
 
-        info["returned_episode_returns"] = new_state.returned_episode_returns
-        info["returned_episode_lengths"] = new_state.returned_episode_lengths
-        info["timestep"] = new_state.timestep
-        info["returned_episode"] = done
+        info = {**info,
+                "returned_episode_returns": new_state.returned_episode_returns,
+                "returned_episode_lengths": new_state.returned_episode_lengths,
+                "returned_episode": done,
+                "returned_window_mean_reward": new_state.returned_window_mean_reward,
+                "returned_window": window_done,
+                "timestep": timestep,
+                }
 
         return obs, delta_obs, new_state, reward, done, info
-        # TODO how best can I do this metrics wrapper to avoid the env_state.env_state thing that only exists when I use the metrics wrapper?
-        # TODO it is a challenging problem
 
     @partial(jax.jit, static_argnums=(0,))
     def reset(self, params: EnvParams, key: chex.PRNGKey) -> Tuple[chex.Array, MetricsEnvState]:
-        obs, base_env_state = self._wrapped_metrics_env.reset(params, key)
+        obs, env_state = self._wrapped_metrics_env.reset(params, key)
 
-        base_kwargs = {name: getattr(base_env_state, name) for name in self._base_fields}
+        return obs, self._fresh(env_state)
 
-        state = self.StateCls(**base_kwargs)
+    @partial(jax.jit, static_argnums=(0,))
+    def generative_step(self,
+                        action: chex.Numeric,
+                        gen_obs: chex.Array,
+                        params: EnvParams,
+                        key: chex.PRNGKey,
+                        ) -> Tuple[chex.Array, chex.Array, MetricsEnvState, chex.Array, chex.Array, Dict[Any, Any]]:
+        obs, delta_obs, env_state, reward, done, info = self._wrapped_metrics_env.generative_step(action,
+                                                                                                  gen_obs,
+                                                                                                  params,
+                                                                                                  key)
 
-        return obs, state
+        return obs, delta_obs, self._fresh(env_state), reward, done, info
+
+    def get_state(self, obs: chex.Array, params: EnvParams) -> MetricsEnvState:
+        return self._fresh(self._wrapped_metrics_env.get_state(obs, params))
 
     def __getattr__(self, attr):
         if attr == "_wrapped_metrics_env":
             raise AttributeError()
+
         return getattr(self._wrapped_metrics_env, attr)
 
     def __str__(self):

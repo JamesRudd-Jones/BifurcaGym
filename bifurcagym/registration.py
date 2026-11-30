@@ -34,7 +34,6 @@ from bifurcagym.wrappers import (AutoResetWrapper,
                                  MetricsWrapper,
                                  NormalisedWrapperCSDA,
                                  NormalisedWrapperCSCA,
-                                 PeriodicWrapper,
                                  )
 
 
@@ -47,6 +46,7 @@ def make(env_id: str,
          normalised: bool=False,
          autoreset: bool=False,
          metrics: bool=False,
+         metrics_window: int=1000,
          x64: bool=True,
          **env_kwargs):
     global _selected_x64
@@ -315,13 +315,6 @@ def make(env_id: str,
 
 
 
-    # # # Periodic wrapper that auto checks if env has periodic dimensions
-    ####################################################################################################################
-    if hasattr(env, 'periodic_dim') and env.periodic_dim is not None:
-        env = PeriodicWrapper(env)
-
-
-
     # # # Normalises the observation, action, and reward space
     ####################################################################################################################
     if normalised:
@@ -342,8 +335,11 @@ def make(env_id: str,
     if autoreset:
         env = AutoResetWrapper(env)
 
+    # # # Adds metrics for episodes and termination but also enables window metrics for avergae reward tasks (those with
+    # no forced end)
+    ####################################################################################################################
     if metrics:
-        env = MetricsWrapper(env)
+        env = MetricsWrapper(env, window=metrics_window)
 
     return env, env.default_params
 

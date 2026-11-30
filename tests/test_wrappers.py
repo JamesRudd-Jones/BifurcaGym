@@ -1,319 +1,528 @@
+"""
+Wrapper validity. In a chaotic env a last-bit difference grows like exp(lambda_1 t), so "nearly" equal trajectories
+under a fixed tolerance say nothing about whether a wrapper is correct: it either changes the dynamics or it does not.
+So the wrapped state, reward and done trajectories are compared bitwise with the bare env fed exactly the action the
+wrapper passes on, and the obs, delta_obs and action maps are checked to within a few ulps of their scale.
+"""
 import chex
 import jax
 import jax.numpy as jnp
 import jax.random as jrandom
+import numpy as np
 import pytest
 
+from bifurcagym.wrappers import AutoResetWrapper, MetricsWrapper, autoreset_wrapper
+from bifurcagym.wrappers.metrics_wrapper import MetricsEnvState
+from bifurcagym.wrappers.normalised_wrapper import NormalisedEnvCSCA
+from bifurcagym import analysis, spaces
 from conftest import env_combinations, make_or_skip, supports_generative_step
+
+N_STEPS = 200
+ULPS = 4  # allowed error of an affine map and its inverse, in units of eps times the scale of the values
+
+
+def _eps(x) -> float:
+    return float(jnp.finfo(jnp.asarray(x).dtype).eps)
+
+
+def _leaves(tree):
+    return [np.asarray(x) for x in jax.tree.leaves(tree)]
+
+
+def assert_bitwise(a, b, what: str):
+    for x, y in zip(_leaves(a), _leaves(b), strict=True):
+        if not np.array_equal(x, y, equal_nan=True):
+            diff = np.abs(x.astype(np.complex128) - y.astype(np.complex128)) if x.dtype.kind in "fc" else x != y
+            first = np.argwhere(np.reshape(diff, (diff.shape[0], -1)).any(axis=1)) if diff.ndim else [[0]]
+            raise AssertionError(f"{what} differ, first at index {first[0][0]}, max difference {np.max(diff):.3e}")
+
+
+def assert_ulp_close(actual, expected, scale, what: str, eps: float | None = None):
+    """eps defaults to that of expected, pass the working precision's when expected is a float64 reference"""
+    actual, expected = np.asarray(actual), np.asarray(expected)
+    tol = ULPS * (_eps(expected) if eps is None else eps) * np.maximum(np.abs(np.asarray(scale)), 1e-300)
+    err = np.abs(actual - expected)
+    assert np.all(err <= tol), f"{what}: max error {np.max(err):.3e} against tolerance {np.min(tol):.3e}"
+
+
+def _space_scale(space) -> chex.Array:
+    """Magnitude of the largest obs inside the bounds, the scale an affine map's rounding error is relative to"""
+    return jnp.maximum(jnp.abs(jnp.asarray(space.low)), jnp.abs(jnp.asarray(space.high)))
+
+
+def _rollout_keys(n: int = N_STEPS):
+    reset_key, action_key, step_key = jrandom.split(jrandom.key(7), 3)
+    return reset_key, jrandom.split(action_key, n), jrandom.split(step_key, n)
+
+
+def _scan_steps(env, params, state, actions, step_keys, action_map=lambda a: a):
+    def body(s, xs):
+        a, k = xs
+        obs, delta_obs, ns, reward, done, _ = env.step(action_map(a), s, params, k)
+        return ns, (obs, delta_obs, ns, reward, done)
+
+    return jax.lax.scan(body, state, (actions, step_keys))[1]
+
+
+class _ForcedDone:
+    """
+    Test hook that also ends an episode every `every` steps, so reset and episode metric paths run whatever the env's
+    own time limit, including continuing tasks that have none. Every env state carries the base `time` field.
+    """
+    def __init__(self, env, every: int = 25):
+        self._forced_env = env
+        self.every = every
+
+    def step(self, action, state, params, key):
+        obs, delta_obs, next_state, reward, done, info = self._forced_env.step(action, state, params, key)
+        return obs, delta_obs, next_state, reward, jnp.logical_or(done, next_state.time % self.every == 0), info
+
+    def __getattr__(self, attr):
+        if attr == "_forced_env":
+            raise AttributeError()
+        return getattr(self._forced_env, attr)
+
+
+# # # Normalised wrapper
+########################################################################################################################
+@pytest.mark.parametrize("env_name, cont_state, cont_action", env_combinations())
+def test_normalised_leaves_dynamics_bitwise(env_name, cont_state, cont_action):
+    """Wrapped state, reward and done trajectories are bitwise the bare env's, fed the action the wrapper passes on"""
+    env, params = make_or_skip(env_name, cont_state, cont_action)
+    w_env, w_params = make_or_skip(env_name, cont_state, cont_action, normalised=True)
+    reset_key, action_keys, step_keys = _rollout_keys()
+
+    obs, state = env.reset(params, reset_key)
+    w_obs, w_state = w_env.reset(w_params, reset_key)
+    assert_bitwise(w_state, state, "reset states")
+
+    w_actions = jax.vmap(w_env.action_space(w_params).sample)(action_keys)
+    to_env_action = (lambda a: w_env.unnormalise_action(a, w_params)) if cont_action else (lambda a: a)
+    bare = _scan_steps(env, params, state, w_actions, step_keys, to_env_action)
+    wrapped = _scan_steps(w_env, w_params, w_state, w_actions, step_keys)
+
+    assert_bitwise(wrapped[2], bare[2], "states")  # the scans run through dones, it is only arithmetic
+    assert_bitwise(wrapped[3], bare[3], "rewards")
+    assert_bitwise(wrapped[4], bare[4], "dones")
+
+
+@pytest.mark.parametrize("env_name, cont_state, cont_action", env_combinations())
+def test_normalised_obs_maps(env_name, cont_state, cont_action):
+    """normalise_obs and its inverse are within a few ulps, and every way of getting an obs agrees with step"""
+    env, params = make_or_skip(env_name, cont_state, cont_action)
+    w_env, w_params = make_or_skip(env_name, cont_state, cont_action, normalised=True)
+    reset_key, action_keys, step_keys = _rollout_keys()
+
+    obs0, state = env.reset(params, reset_key)
+    w_obs0, w_state = w_env.reset(w_params, reset_key)
+    w_actions = jax.vmap(w_env.action_space(w_params).sample)(action_keys)
+    to_env_action = (lambda a: w_env.unnormalise_action(a, w_params)) if cont_action else (lambda a: a)
+    obs, delta_obs, states, _, _ = _scan_steps(env, params, state, w_actions, step_keys, to_env_action)
+    w_obs, w_delta_obs, _, _, _ = _scan_steps(w_env, w_params, w_state, w_actions, step_keys)
+
+    space = env.observation_space(params)
+    w_space = w_env.observation_space(w_params)
+    assert w_obs.dtype == obs.dtype == w_space.dtype == space.dtype
+    chex.assert_trees_all_equal(w_space.low, -jnp.ones(space.shape, dtype=space.dtype))
+    chex.assert_trees_all_equal(w_space.high, jnp.ones(space.shape, dtype=space.dtype))
+
+    scale = jnp.maximum(jnp.abs(obs), _space_scale(space))
+    half_range = (jnp.asarray(space.high) - jnp.asarray(space.low)) / 2
+    norm_scale = scale / half_range
+    normalise = jax.vmap(lambda o: w_env.normalise_obs(o, w_params))
+    unnormalise = jax.vmap(lambda o: w_env.unnormalise_obs(o, w_params))
+
+    assert_ulp_close(w_obs0, w_env.normalise_obs(obs0, w_params),
+                     jnp.maximum(jnp.abs(obs0), _space_scale(space)) / half_range, "reset obs")
+    assert_ulp_close(w_obs, normalise(obs), norm_scale, "step obs against normalise_obs of the bare obs")
+    assert_ulp_close(unnormalise(w_obs), obs, scale, "unnormalise_obs of the step obs against the bare obs")
+    assert_ulp_close(w_delta_obs, jax.vmap(lambda d: w_env.normalise_delta_obs(d, w_params))(delta_obs),
+                     norm_scale, "step delta_obs against normalise_delta_obs of the bare delta_obs")
+
+    # The wrapped getter gives what step returns, not the bare obs
+    get_obs = jax.vmap(lambda s: w_env.get_obs(s, params=w_params))(states)
+    assert_ulp_close(get_obs, w_obs, norm_scale, "wrapped get_obs against step obs")
+
+    if supports_generative_step(env_name, cont_state):
+        rebuilt = jax.vmap(lambda o: w_env.get_state(o, w_params))(w_obs)
+        bare_rebuilt = jax.vmap(lambda o: env.get_state(o, params))(obs)
+        for x, y in zip(_leaves(rebuilt), _leaves(bare_rebuilt)):
+            if x.dtype.kind in "fc":
+                assert_ulp_close(x, y, np.max(np.asarray(scale)), "get_state of the normalised obs")
+
+
+@pytest.mark.parametrize("env_name, cont_state, cont_action", [c for c in env_combinations() if c.values[1:] == (True, True)])
+def test_normalised_actions(env_name, cont_state, cont_action):
+    env, params = make_or_skip(env_name, cont_state, cont_action)
+    w_env, w_params = make_or_skip(env_name, cont_state, cont_action, normalised=True)
+    space = env.action_space(params)
+    low, high = jnp.asarray(space.low, space.dtype), jnp.asarray(space.high, space.dtype)
+    scale = _space_scale(space)
+    ones = jnp.ones(space.shape, dtype=space.dtype)
+
+    assert_ulp_close(w_env.unnormalise_action(-ones, w_params), jnp.broadcast_to(low, space.shape), scale, "action -1")
+    assert_ulp_close(w_env.unnormalise_action(ones, w_params), jnp.broadcast_to(high, space.shape), scale, "action 1")
+    assert_ulp_close(w_env.unnormalise_action(0 * ones, w_params), jnp.broadcast_to((low + high) / 2, space.shape),
+                     scale, "action 0")
+    symmetric = jnp.broadcast_to(low == -high, space.shape)
+    assert jnp.all(jnp.where(symmetric, w_env.unnormalise_action(ones, w_params) == high, True)), \
+        "symmetric bounds must map exactly"
+
+    actions = jax.vmap(w_env.action_space(w_params).sample)(jrandom.split(jrandom.key(0), 1000))
+    round_trip = jax.vmap(lambda a: w_env.normalise_action(w_env.unnormalise_action(a, w_params), w_params))(actions)
+    assert_ulp_close(round_trip, actions, 1.0, "action round trip")
+    assert actions.dtype == space.dtype
+
+
+class _BoxEnv:
+    """Just the spaces, to check the normalisation arithmetic itself"""
+    def __init__(self, low, high, dtype):
+        self.default_params = None
+        self._obs = spaces.Box(jnp.asarray(low, dtype), jnp.asarray(high, dtype), (len(low),), dtype)
+
+    def observation_space(self, params):
+        return self._obs
+
+    def action_space(self, params):
+        return self._obs
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize("low, high", [((-1e6, -101.0, -0.015), (1e6, 101.0, 0.015)), ((0.0, -15.0, 0.0), (1.0, 15.0, 40.0))])
+def test_normalisation_keeps_precision_of_small_values(dtype, low, high):
+    """Before the centred map, obs of order 1 with bounds of 1e6 kept no correct digits in float32"""
+    w_env = NormalisedEnvCSCA(_BoxEnv(low, high, dtype))
+    space = w_env.unnorm_obs_space(None)
+    centre = (jnp.asarray(space.low) + jnp.asarray(space.high)) / 2
+    x = jrandom.uniform(jrandom.key(0), (10_000, len(low)), dtype, -3.0, 3.0) * jnp.minimum(1.0, _space_scale(space))
+    x = x + centre
+
+    for forward, backward, what in ((w_env.normalise_obs, w_env.unnormalise_obs, "obs"),
+                                    (w_env.normalise_action, w_env.unnormalise_action, "action")):
+        y = forward(x, None)
+        assert y.dtype == dtype
+        assert_ulp_close(backward(y, None), x, jnp.maximum(jnp.abs(x), jnp.abs(centre)), f"{what} round trip")
+        # Against the float64 result, the one rounding of x - centre is an ulp of the larger of the two, over half_range
+        half_range = (np.asarray(high) - np.asarray(low)) / 2
+        exact = (np.asarray(x, np.float64) - np.asarray(centre, np.float64)) / half_range
+        assert_ulp_close(y, exact, np.maximum(np.abs(np.asarray(x)), np.abs(np.asarray(centre))) / half_range,
+                         f"normalised {what}", eps=_eps(y))
+
+
+@pytest.mark.parametrize("env_name, cont_state, cont_action", [c for c in env_combinations() if c.values[1]])
+def test_observation_bounds_fit_visited_obs(env_name, cont_state, cont_action):
+    """
+    The bounds set the normalisation, so they must cover what a random policy visits (>= 99% of entries per dim) and
+    not dwarf it (some |normalised obs| >= 0.02 per dim, bounds of 1e6 around an attractor of size 3 gave 1e-6).
+    Physical limits such as NPendulum's velocity clip of 60 are legitimately far above what a random policy reaches
+    """
+    env, params = make_or_skip(env_name, cont_state, cont_action, normalised=True, autoreset=True)
+    reset_key, action_keys, step_keys = _rollout_keys(1000)
+    _, state = env.reset(params, reset_key)
+    actions = jax.vmap(env.action_space(params).sample)(action_keys)
+    obs = np.asarray(_scan_steps(env, params, state, actions, step_keys)[0]).reshape(len(action_keys), -1)
+
+    inside = np.mean(np.abs(obs) <= 1.0, axis=0)
+    assert np.all(inside >= 0.99), f"fraction of obs inside the bounds per dim {inside}"
+    reach = np.max(np.abs(obs), axis=0)
+    assert np.all(reach >= 0.02), f"largest |normalised obs| per dim {reach}, the bounds dwarf the obs"
+
+
+@pytest.mark.parametrize("env_name, cont_state, cont_action", env_combinations())
+def test_normalised_generative_step(env_name, cont_state, cont_action):
+    """A generative step from the normalised obs matches the bare step from the bare obs"""
+    if not supports_generative_step(env_name, cont_state):
+        pytest.skip(f"{env_name} has no generative step for cont_state={cont_state}")
+    env, params = make_or_skip(env_name, cont_state, cont_action)
+    w_env, w_params = make_or_skip(env_name, cont_state, cont_action, normalised=True)
+    reset_key, action_keys, step_keys = _rollout_keys(50)
+    obs, state = env.reset(params, reset_key)
+    w_actions = jax.vmap(w_env.action_space(w_params).sample)(action_keys)
+    to_env_action = jax.jit(lambda a: w_env.unnormalise_action(a, w_params)) if cont_action else (lambda a: a)
+    space = env.observation_space(params)
+
+    for w_action, key in zip(w_actions, step_keys):
+        nobs, _, state, reward, _, _ = env.step(to_env_action(w_action), state, params, key)
+        w_nobs, _, _, w_reward, _, _ = w_env.generative_step(w_action, w_env.normalise_obs(obs, w_params), w_params, key)
+        # One step from a state rebuilt to within an ulp, so the error is an ulp times the one step growth
+        chex.assert_trees_all_close(w_env.unnormalise_obs(w_nobs, w_params), nobs,
+                                    atol=1e-9 * float(jnp.max(_space_scale(space))), rtol=0)
+        chex.assert_trees_all_close(w_reward, reward, atol=1e-9, rtol=1e-9)
+        obs = nobs
+
+
+# # # Periodic dims, wrapped by the base env's apply_delta_obs (no wrapper layer)
+########################################################################################################################
+def _periodic_cases():
+    return [c for c in env_combinations() if c.values[1]]
+
+
+def _make_periodic_or_skip(env_name, cont_state, cont_action):
+    env, params = make_or_skip(env_name, cont_state, cont_action)
+    assert env is analysis.unwrap(env), "make with no options must return the bare env"
+    if getattr(env, "periodic_dim", None) is None:
+        pytest.skip(f"{env_name} has no periodic dims")
+    space = env.observation_space(params)
+    low = np.broadcast_to(np.asarray(space.low), space.shape)
+    high = np.broadcast_to(np.asarray(space.high), space.shape)
+    periodic = np.broadcast_to(np.asarray(env.periodic_dim, dtype=bool), space.shape)
+    return env, params, low, high, periodic
+
+
+@pytest.mark.parametrize("env_name, cont_state, cont_action", _periodic_cases())
+def test_periodic_apply_delta_obs(env_name, cont_state, cont_action):
+    env, params, low, high, periodic = _make_periodic_or_skip(env_name, cont_state, cont_action)
+    reset_key, action_keys, step_keys = _rollout_keys()
+    obs0, state = env.reset(params, reset_key)
+    actions = jax.vmap(env.action_space(params).sample)(action_keys)
+    nobs, delta_obs, _, _, _ = _scan_steps(env, params, state, actions, step_keys)
+    obs = jnp.concatenate((obs0[None], nobs[:-1]))
+    apply = jax.vmap(lambda o, d: env.apply_delta_obs(o, d, params))
+
+    # The env keeps its periodic obs in [low, high), that is what makes high - low the period
+    assert np.all((np.asarray(nobs) >= low) & (np.asarray(nobs) < high) | ~periodic)
+    period = high - low
+
+    # delta_obs is the shortest signed difference on periodic dims (no jump of a period across the wrap), differing
+    # from nobs - obs by whole periods, and nobs - obs bitwise on the other dims
+    delta, raw = np.asarray(delta_obs), np.asarray(nobs - obs)
+    np.testing.assert_array_equal(delta[:, ~periodic], raw[:, ~periodic])
+    eps = _eps(delta_obs)
+    assert np.all((np.abs(delta) <= period / 2 * (1 + ULPS * eps)) | ~periodic), "periodic delta over half a period"
+    whole_periods = (delta - raw) / period
+    assert np.all((np.abs(whole_periods - np.round(whole_periods)) <= ULPS * eps * np.maximum(1, np.abs(raw) / period))
+                  | ~periodic)
+
+    applied = np.asarray(apply(obs, delta_obs))
+    np.testing.assert_array_equal(applied[:, ~periodic], np.asarray(obs + delta_obs)[:, ~periodic])
+    assert_ulp_close(applied, nobs, np.maximum(np.abs(nobs), period), "apply_delta_obs against next obs")
+
+    # Deltas that differ by whole periods land on the same obs, inside [low, high)
+    k = np.random.default_rng(0).integers(-3, 4, size=delta_obs.shape)
+    shifted = np.asarray(apply(obs, delta_obs + jnp.asarray(np.where(periodic, k * period, 0.0), delta_obs.dtype)))
+    assert_ulp_close(shifted, nobs, 8 * np.maximum(np.abs(nobs), period), "apply_delta_obs with whole period shifts")
+    assert np.all((shifted >= low) & (shifted < high) | ~periodic)
+
+
+@pytest.mark.parametrize("env_name, obs, nobs, expected", [
+    ("Pendulum-v0", (3.13, 0.0), (-3.13, 0.0), (2 * np.pi - 6.26, 0.0)),  # anticlockwise across theta = pi
+    ("Pendulum-v0", (-3.13, 0.0), (3.13, 0.0), (6.26 - 2 * np.pi, 0.0)),  # clockwise
+    ("Pendulum-v0", (0.1, 5.0), (0.3, -5.0), (0.2, -10.0)),  # no crossing, theta_dot is not periodic
+    ("CatMap-v0", (0.99, 0.02), (0.01, 0.97), (0.02, -0.05)),  # across both edges of the unit torus
+])
+def test_get_delta_obs_across_the_wrap(env_name, obs, nobs, expected):
+    """The small physical change, not a jump of about a period, as a model of the transition should see it"""
+    env, params = make_or_skip(env_name, True, True)
+    obs, nobs = jnp.asarray(obs), jnp.asarray(nobs)
+    delta = env.get_delta_obs(obs, nobs, params)
+
+    np.testing.assert_allclose(np.asarray(delta), expected, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(np.asarray(env.apply_delta_obs(obs, delta, params)), np.asarray(nobs), rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("env_name, cont_state, cont_action", _periodic_cases())
+def test_periodic_wrap_edges(env_name, cont_state, cont_action):
+    """Values at and just past the bounds, where remainder can round up to a full period"""
+    env, params, low, high, periodic = _make_periodic_or_skip(env_name, cont_state, cont_action)
+    dtype = env.observation_space(params).dtype
+    period = high - low
+    tiny = np.finfo(dtype).tiny
+    probes = [low, high, np.nextafter(high, low), low - tiny, low - 1e-18, high + 1e-18, low + 3 * period,
+              high - 5 * period, np.full_like(low, 1e6)]
+
+    for probe in probes:
+        wrapped = np.asarray(env.wrap_obs(jnp.asarray(probe, dtype), params))
+        assert np.all((wrapped >= low) & (wrapped < high) | ~periodic), f"{probe} wrapped to {wrapped}"
+        np.testing.assert_array_equal(wrapped[~periodic], np.asarray(probe, dtype)[~periodic])
+        distance = np.abs(np.remainder(wrapped - np.asarray(probe, np.float64) + period / 2, period) - period / 2)
+        assert np.all(distance[periodic] <= 8 * np.finfo(dtype).eps * np.maximum(np.abs(probe), period)[periodic])
+
+
+@pytest.mark.parametrize("env_name, cont_state, cont_action", _periodic_cases())
+def test_periodic_period_matches_dynamics(env_name, cont_state, cont_action):
+    """
+    Shifting a periodic coordinate by high - low must not change the next obs. A period from bounds that are not the
+    env's own wrapping interval (CartPole had 3.14159 for pi) fails this
+    """
+    if not supports_generative_step(env_name, cont_state):
+        pytest.skip(f"{env_name} has no generative step for cont_state={cont_state}")
+    env, params, low, high, periodic = _make_periodic_or_skip(env_name, cont_state, cont_action)
+    reset_key, action_keys, step_keys = _rollout_keys(50)
+    obs0, state = env.reset(params, reset_key)
+    actions = jax.vmap(env.action_space(params).sample)(action_keys)
+    nobs = _scan_steps(env, params, state, actions, step_keys)[0]
+    obs = jnp.concatenate((obs0[None], nobs[:-1]))
+    period = jnp.asarray(np.where(periodic, high - low, 0.0), obs.dtype)
+
+    def next_obs(o, a, k):
+        return env.generative_step(a, o, params, k)[0]
+
+    plain = jax.vmap(next_obs)(obs, actions, step_keys)
+    for shift in (period, -period):
+        moved = jax.vmap(next_obs)(obs + shift, actions, step_keys)
+        # the shift itself rounds by an ulp of the period, which one step can amplify
+        np.testing.assert_allclose(np.asarray(moved), np.asarray(plain), rtol=0, atol=1e-9 * float(np.max(high - low)))
+
+
+# # # Autoreset wrapper
+########################################################################################################################
+def test_reset_key_is_independent_of_step_key_splits():
+    key = jrandom.key(3)
+    reset_key = jrandom.key_data(autoreset_wrapper.reset_key_from_step_key(key))
+    used = [jrandom.key_data(key)]
+    used += [jrandom.key_data(k) for n in range(1, 65) for k in jrandom.split(key, n)]
+    used += [jrandom.key_data(jrandom.fold_in(key, i)) for i in range(4096)]
+    assert not any(np.array_equal(reset_key, k) for k in used)
 
 
 @pytest.mark.parametrize("env_name, cont_state, cont_action, normalised", env_combinations("normalised"))
-class TestWrapper:
-    def setup_method(self):
-        self.num_steps = 100
-        self.num_episodes = 10
-        self.key = jrandom.key(42)
-        self.error = 1e-4
+def test_autoreset_matches_manual_reset(env_name, cont_state, cont_action, normalised):
+    """Bitwise the inner env stepped and reset by hand, with dones forced so it resets several times"""
+    base, params = make_or_skip(env_name, cont_state, cont_action, normalised=normalised)
+    inner, i_params = _ForcedDone(base), params
+    env = AutoResetWrapper(inner)
+    reset_key, action_keys, step_keys = _rollout_keys(100)
+    actions = jax.vmap(env.action_space(params).sample)(action_keys)
 
-    def _test_normalised_obs(self, wrapped_env, obs, w_obs, params):
-        # unnormalises obs
-        unnorm_obs = wrapped_env.unnormalise_obs(w_obs, params)
-        # then renormalises these unormalised obs
-        renorm_obs = wrapped_env.normalise_obs(unnorm_obs, params)
-        # this test compares the original normalised obs with an unnormalisation and then renormalisation process
-        # why?
-        chex.assert_trees_all_close(w_obs, renorm_obs, atol=self.error)
-        # # this test takes the unnormalised obs and compares them to the non normalised environment
-        chex.assert_trees_all_close(unnorm_obs, obs, atol=self.error)
+    def manual(state, xs):
+        a, k = xs
+        obs, delta_obs, ns, reward, done, _ = inner.step(a, state, i_params, k)
+        r_obs, r_state = inner.reset(i_params, autoreset_wrapper.reset_key_from_step_key(k))
+        ns = jax.tree.map(lambda x, y: jnp.where(done, x, y), r_state, ns)
+        return ns, (jnp.where(done, r_obs, obs), jnp.where(done, 0, delta_obs), ns, reward, done)
 
-    def _test_delta_obs(self, wrapped_env, obs, nobs, delta_obs, w_obs, w_nobs, w_delta_obs, normalised, params):
-        # check delta_obs makes sense
-        chex.assert_trees_all_close(nobs, obs + delta_obs, atol=self.error)
-        chex.assert_trees_all_close(w_nobs, w_obs + w_delta_obs, atol=self.error)
+    _, i_state = inner.reset(i_params, reset_key)
+    _, state = env.reset(params, reset_key)
+    expected = jax.lax.scan(manual, i_state, (actions, step_keys))[1]
+    got = _scan_steps(env, params, state, actions, step_keys)
 
-        if normalised:
-            # this test calculates the delta obs by unnormalising the data first and then adding together
-            unnorm_w_nobs = wrapped_env.unnormalise_obs(w_obs, params) + wrapped_env.unnormalise_delta_obs(w_delta_obs, params)
-            chex.assert_trees_all_close(nobs, unnorm_w_nobs, atol=self.error)
-
-            # this test instead checks the non normalised obs plus the unnormalised delta obs
-            unnorm_w_nobs = obs + wrapped_env.unnormalise_delta_obs(w_delta_obs, params)
-            chex.assert_trees_all_close(nobs, unnorm_w_nobs, atol=self.error)
-
-    def _test_rew_fn(self, reward_t, action_t, state_t, state_tp1, w_reward_t, w_action_t, w_state_t, w_state_tp1,
-                     env, wrapped_env, key, normalised,
-                     params, w_params):
-        reward, _ = env.reward_and_done_function(action_t, state_t, state_tp1, params, key)
-        w_reward, _ = wrapped_env.reward_and_done_function(w_action_t, w_state_t, w_state_tp1, w_params, key)
-        chex.assert_trees_all_close(reward, reward_t, atol=self.error)
-        chex.assert_trees_all_close(w_reward, w_reward_t, atol=self.error)
-        chex.assert_trees_all_close(reward_t, w_reward_t, atol=self.error)
-
-    def _test_apply_delta_obs(self, env, obs, delta_obs, nobs, params):
-        chex.assert_trees_all_close(nobs, env.apply_delta_obs(obs, delta_obs, params), atol=self.error)
-
-    def test_normalised(self, env_name, cont_state, cont_action, normalised):
-        key, _key = jrandom.split(self.key)
-        env, env_params = make_or_skip(env_name, cont_state, cont_action,
-                                          normalised=False, autoreset=False, metrics=False)
-        wrapped_env, w_env_params = make_or_skip(env_name, cont_state, cont_action,
-                                                    normalised=normalised, autoreset=False, metrics=False)
-        # TODO wrapping has no effect on the params but we highlight the difference here anyway
-
-        # Loop over test episodes
-        for _ in range(self.num_episodes):
-            obs, env_state = env.reset(env_params, _key)
-            w_obs, w_env_state = wrapped_env.reset(w_env_params, _key)
-            if normalised:
-                self._test_normalised_obs(wrapped_env, obs, w_obs, w_env_params)
-            for _ in range(self.num_steps):
-                key, _key = jrandom.split(key)
-                action = env.action_space(env_params).sample(_key)
-                w_action = wrapped_env.action_space(w_env_params).sample(_key)
-                if normalised and cont_action:
-                    # Exactly the action the wrapper passes on, sampling each space separately only agrees to the last
-                    # bit and chaotic envs (e.g. Lozi, lambda_1 = 0.47 per step) amplify that past the tolerance
-                    action = wrapped_env.unnormalise_action(w_action, w_env_params)
-                key, _key = jrandom.split(key)
-                nobs, delta_obs, nenv_state, rew, done, info = env.step(action, env_state, env_params, _key)
-                w_nobs, w_delta_obs, w_nenv_state, w_rew, w_done, w_info = wrapped_env.step(w_action,
-                                                                                            w_env_state,
-                                                                                            w_env_params,
-                                                                                            _key)
-
-                if normalised:
-                    self._test_normalised_obs(wrapped_env, nobs, w_nobs, w_env_params)
-
-                self._test_delta_obs(wrapped_env, obs, nobs, delta_obs, w_obs, w_nobs, w_delta_obs, normalised, w_env_params)
-
-                self._test_rew_fn(rew, action, env_state, nenv_state, w_rew, w_action, w_env_state, w_nenv_state,
-                                  env, wrapped_env, _key, normalised, env_params, w_env_params)
-
-                self._test_apply_delta_obs(env, obs, delta_obs, nobs, env_params)
-                self._test_apply_delta_obs(wrapped_env, w_obs, w_delta_obs, w_nobs, w_env_params)
-
-                obs = nobs
-                w_obs = w_nobs
-                env_state = nenv_state
-                w_env_state = w_nenv_state
-
-                if done:
-                    break
-
-    def test_genstep(self, env_name, cont_state, cont_action, normalised):
-        if not supports_generative_step(env_name, cont_state):
-            pytest.skip(f"{env_name} has no generative step for cont_state={cont_state}")
-        key, _key = jrandom.split(self.key)
-        env, env_params = make_or_skip(env_name, cont_state, cont_action,
-                                          normalised=False, autoreset=False)
-        wrapped_env, w_env_params = make_or_skip(env_name, cont_state, cont_action,
-                                                    normalised=normalised, autoreset=False)
-        # Loop over test episodes
-        for _ in range(self.num_episodes):
-            obs, env_state = env.reset(env_params, _key)
-            w_obs, w_env_state = wrapped_env.reset(w_env_params, _key)
-            if normalised:
-                self._test_normalised_obs(wrapped_env, obs, w_obs, w_env_params)
-            for _ in range(self.num_steps):
-                key, _key = jrandom.split(key)
-                action = env.action_space(env_params).sample(_key)
-                w_action = wrapped_env.action_space(w_env_params).sample(_key)
-
-                key, _key = jrandom.split(key)
-                nobs, delta_obs, nenv_state, rew, done, info = env.step(action, env_state, env_params, _key)
-                if normalised and cont_state:
-                    w_nobs, w_delta_obs, w_nenv_state, w_rew, w_done, w_info = wrapped_env.generative_step(w_action,
-                                                                                                           wrapped_env.normalise_obs(obs, w_env_params),
-                                                                                                           w_env_params,
-                                                                                                           _key)
-                    # Generally if we normalise then the obs that get fed in are also normalised I think
-                    # Equivalent to the above is feeding in w_obs as this should be the same as normalised(obs)
-                elif not cont_state:
-                    w_nobs, w_delta_obs, w_nenv_state, w_rew, w_done, w_info = wrapped_env.generative_step(w_action,
-                                                                                                           # env_state.x,
-                                                                                                           wrapped_env.get_obs(w_env_state, _key),
-                                                                                                           w_env_params,
-                                                                                                           _key)
-                    # TODO a dodgy fix for now due to the discretisation thing with get_obs
-                else:
-                    w_nobs, w_delta_obs, w_nenv_state, w_rew, w_done, w_info = wrapped_env.generative_step(w_action,
-                                                                                                           obs,
-                                                                                                           w_env_params,
-                                                                                                           _key)
-
-                if normalised:
-                    self._test_normalised_obs(wrapped_env, nobs, w_nobs, w_env_params)
-
-                self._test_delta_obs(wrapped_env, obs, nobs, delta_obs, w_obs, w_nobs, w_delta_obs, normalised,
-                                     w_env_params)
-
-                self._test_rew_fn(rew, action, env_state, nenv_state, w_rew, w_action, w_env_state, w_nenv_state,
-                                  env, wrapped_env, _key, normalised, env_params, w_env_params)
+    assert int(jnp.sum(expected[4])) >= 2, "episodes were not short enough to test resets"
+    for name, x, y in zip(("obs", "delta_obs", "states", "rewards", "dones"), got, expected):
+        assert_bitwise(x, y, name)
 
 
-                obs = nobs
-                w_obs = w_nobs
-                env_state = nenv_state
-                w_env_state = w_nenv_state
+@pytest.mark.parametrize("env_name, cont_state, cont_action, normalised", env_combinations("normalised"))
+def test_autoreset_boundary(env_name, cont_state, cont_action, normalised):
+    wrapped_env, w_env_params = make_or_skip(env_name, cont_state, cont_action, normalised=normalised, autoreset=True)
 
-                if done:
-                    break
+    def cond_fn(val):
+        return jnp.logical_and(jnp.logical_not(val[3]), val[4] < 100000)
 
-    def test_autoreset_fixed(self, env_name, cont_state, cont_action, normalised):
-        env, env_params = make_or_skip(env_name, cont_state, cont_action,
-                                          normalised=False, autoreset=True)
-        wrapped_env, w_env_params = make_or_skip(env_name, cont_state, cont_action,
-                                                    normalised=normalised, autoreset=True)
+    def step_fn(val):
+        obs, state, key, _, steps = val
+        key, action_key, step_key = jrandom.split(key, 3)
+        action = wrapped_env.action_space(w_env_params).sample(action_key)
+        next_obs, delta_obs, next_state, rew, done, info = wrapped_env.step(action, state, w_env_params, step_key)
 
-        total_steps = self.num_steps * self.num_episodes
+        return next_obs, next_state, key, done, steps + 1
 
-        key, action_key, reset_key, step_key = jrandom.split(self.key, 4)
+    key, reset_key = jrandom.split(jrandom.key(42))
+    init_obs, init_state = wrapped_env.reset(w_env_params, reset_key)
 
-        # Pre-sample actions using the UNWRAPPED environment space
-        action_keys = jrandom.split(action_key, total_steps)
-        raw_actions = jax.vmap(env.action_space(env_params).sample)(action_keys)
+    final_obs, final_state, _, hit_done, steps_taken = jax.lax.while_loop(cond_fn, step_fn,
+                                                                          (init_obs, init_state, key, False, 0))
 
-        # Translate actions for the wrapper
-        if normalised and cont_action:
-            w_actions = jax.vmap(lambda a: wrapped_env.normalise_action(a, w_env_params))(raw_actions)
-        else:
-            w_actions = raw_actions
+    assert hit_done, f"Environment {env_name} did not reach a done state."
+    chex.assert_tree_all_finite(final_obs)
 
-        def joint_scan_step(carry, inputs):
-            # We only carry ONE state forward to completely eliminate the chaotic drift that accumulates over hundreds of steps
-            w_env_state, key = carry
-            raw_action, w_action = inputs
-            key, _key = jrandom.split(key)
+    reset_obs, _ = wrapped_env.reset(w_env_params, reset_key)
+    assert final_obs.shape == reset_obs.shape and final_obs.dtype == reset_obs.dtype
 
-            nobs, delta_obs, next_state, reward, done, info = env.step(raw_action, w_env_state, env_params, _key)
-            w_nobs, w_delta_obs, w_next_state, w_reward, w_done, w_info = wrapped_env.step(w_action, w_env_state, w_env_params, _key)
 
-            return (w_next_state, _key), (nobs, delta_obs, raw_action, reward, done, w_nobs, w_delta_obs, w_action, w_reward, w_done)
+# # # Metrics wrapper
+########################################################################################################################
+METRICS_WINDOW = 10
 
-        init_w_obs, w_env_state = wrapped_env.reset(w_env_params, reset_key)
-        if normalised:
-            init_obs = wrapped_env.unnormalise_obs(init_w_obs, w_env_params)
-        else:
-            init_obs = init_w_obs
 
-        inputs = (raw_actions, w_actions)
-        _, outputs = jax.lax.scan(joint_scan_step,(w_env_state, step_key), inputs)
+@pytest.mark.parametrize("env_name, cont_state, cont_action, normalised", env_combinations("normalised"))
+def test_metrics(env_name, cont_state, cont_action, normalised):
+    """Leaves the wrapped env bitwise unchanged, and reports exact episodic and windowed statistics"""
+    base, params = make_or_skip(env_name, cont_state, cont_action, normalised=normalised)
+    env = AutoResetWrapper(_ForcedDone(base, every=17))  # 17 and the window of 10 never line up, so both are tested
+    m_env = MetricsWrapper(env, window=METRICS_WINDOW)
+    reset_key, action_keys, step_keys = _rollout_keys(100)
+    actions = jax.vmap(env.action_space(params).sample)(action_keys)
 
-        (nobs, delta_obs, actions, rewards, dones,
-         w_nobs, w_delta_obs, w_actions_out, w_rewards, w_dones) = outputs
+    obs, state = env.reset(params, reset_key)
+    m_obs, m_state = m_env.reset(params, reset_key)
+    assert_bitwise(m_obs, obs, "reset obs")
+    assert_bitwise(m_state.env_state, state, "reset state")
 
-        obs_history = jnp.concatenate([init_obs[None, ...], nobs[:-1]])
-        w_obs_history = jnp.concatenate([init_w_obs[None, ...], w_nobs[:-1]])
+    def scan_step(carry, xs):
+        s, m_s = carry
+        a, k = xs
+        nobs, _, ns, reward, done, _ = env.step(a, s, params, k)
+        m_nobs, _, m_ns, m_reward, m_done, m_info = m_env.step(a, m_s, params, k)
+        return (ns, m_ns), (nobs, ns, reward, done, m_nobs, m_ns, m_reward, m_done, m_info)
 
-        # Even though we sync every step, an autoreset might trigger on frame t for `w_done` but frame t+1 for `done` due to the single-step float error
-        # We filter out these boundary frames to prevent false test failures
-        valid_mask = jnp.logical_not(jnp.logical_or(dones, w_dones))
+    _, (nobs, states, rewards, dones, m_nobs, m_states, m_rewards, m_dones, m_info) = jax.lax.scan(
+        scan_step, (state, m_state), (actions, step_keys))
 
-        d_obs = obs_history[valid_mask]
-        d_w_obs = w_obs_history[valid_mask]
-        d_nobs = nobs[valid_mask]
-        d_w_nobs = w_nobs[valid_mask]
+    assert_bitwise(m_nobs, nobs, "obs")
+    assert_bitwise(m_rewards, rewards, "rewards")
+    assert_bitwise(m_dones, dones, "dones")
+    assert_bitwise(m_states.env_state, states, "states")
+    chex.assert_trees_all_equal(m_info["timestep"], jnp.arange(1, len(actions) + 1))
 
-        if normalised:
-            vmap_unnorm = jax.vmap(lambda o: wrapped_env.unnormalise_obs(o, w_env_params))
-            chex.assert_trees_all_close(d_obs, vmap_unnorm(d_w_obs), atol=self.error)
-        elif cont_state:
-            chex.assert_trees_all_close(d_w_obs, d_obs, atol=self.error)
-        else:
-            chex.assert_trees_all_equal(d_w_obs, d_obs)
+    rewards, dones = np.asarray(rewards, np.float64), np.asarray(dones)
+    rtol = 1e-12 if m_info["returned_episode_returns"].dtype == jnp.float64 else 1e-5
 
-        if normalised and cont_action:
-            vmap_unnorm_act = jax.vmap(lambda a: wrapped_env.unnormalise_action(a, w_env_params))
-            chex.assert_trees_all_close(vmap_unnorm_act(w_actions_out), actions, atol=self.error)
-        elif cont_action:
-            chex.assert_trees_all_close(w_actions_out, actions, atol=self.error)
-        else:
-            chex.assert_trees_all_equal(w_actions_out, actions)
+    # Episodic: on each done, the reward summed and the steps counted since the previous done
+    assert dones.sum() >= 2
+    np.testing.assert_array_equal(np.asarray(m_info["returned_episode"]), dones)
+    episode_ids = np.concatenate([np.zeros(1, dtype=int), np.cumsum(dones)[:-1]])
+    episode_sums = np.bincount(episode_ids, weights=rewards)
+    episode_lengths = np.bincount(episode_ids)
+    np.testing.assert_allclose(np.asarray(m_info["returned_episode_returns"])[dones], episode_sums[episode_ids][dones],
+                               rtol=rtol, atol=rtol)
+    np.testing.assert_array_equal(np.asarray(m_info["returned_episode_lengths"])[dones],
+                                  episode_lengths[episode_ids][dones])
 
-        chex.assert_trees_all_close(w_rewards[valid_mask], rewards[valid_mask], atol=self.error)
-        chex.assert_trees_all_equal(w_dones[valid_mask], dones[valid_mask])
+    # Windowed: every METRICS_WINDOW steps, the mean reward over that window, regardless of dones
+    window_done = np.asarray(m_info["returned_window"])
+    np.testing.assert_array_equal(window_done, np.arange(1, len(actions) + 1) % METRICS_WINDOW == 0)
+    window_means = rewards.reshape(-1, METRICS_WINDOW).mean(axis=1)
+    np.testing.assert_allclose(np.asarray(m_info["returned_window_mean_reward"])[window_done], window_means,
+                               rtol=rtol, atol=rtol)
+    # Between windows the last completed mean is held, as the episodic statistics are between dones
+    held = np.asarray(m_info["returned_window_mean_reward"])[METRICS_WINDOW - 1:]
+    np.testing.assert_allclose(held, np.repeat(window_means, METRICS_WINDOW)[:len(held)], rtol=rtol, atol=rtol)
 
-        d_delta = delta_obs[valid_mask]
-        d_w_delta = w_delta_obs[valid_mask]
 
-        if len(d_obs) > 0:
-            vmap_unnorm_delta = jax.vmap(lambda do: wrapped_env.unnormalise_delta_obs(do, w_env_params))
-            vmap_unnorm_obs = jax.vmap(lambda o: wrapped_env.unnormalise_obs(o, w_env_params))
+def test_metrics_state_behaves_as_env_state():
+    """Fields are read and replaced through the metrics state, as on the env's own state"""
+    import pickle
 
-            chex.assert_trees_all_close(d_nobs, d_obs + d_delta, atol=self.error)
-            chex.assert_trees_all_close(d_w_nobs, d_w_obs + d_w_delta, atol=self.error)
+    env, params = make_or_skip("Lorenz63-v0", True, True)
+    m_env, m_params = make_or_skip("Lorenz63-v0", True, True, autoreset=True, metrics=True)
+    _, state = env.reset(params, jrandom.key(0))
+    _, m_state = m_env.reset(m_params, jrandom.key(0))
 
-            if normalised:
-                unnorm_w_nobs = vmap_unnorm_obs(d_w_obs) + vmap_unnorm_delta(d_w_delta)
-                chex.assert_trees_all_close(d_nobs, unnorm_w_nobs, atol=self.error)
+    assert isinstance(m_state, MetricsEnvState)
+    assert type(m_state.env_state) is type(state)
+    for name in type(state).__dataclass_fields__:
+        assert_bitwise(getattr(m_state, name), getattr(state, name), f"forwarded field {name}")
 
-    def test_autoreset_boundary(self, env_name, cont_state, cont_action, normalised):
-        wrapped_env, w_env_params = make_or_skip(env_name, cont_state, cont_action,
-                                                    normalised=normalised, autoreset=True)
+    moved = m_state.replace(x=jnp.asarray(3.0), episode_returns=jnp.asarray(1.5))
+    assert float(moved.x) == 3.0 and float(moved.env_state.x) == 3.0 and float(moved.episode_returns) == 1.5
+    assert type(moved.env_state) is type(state)
+    assert float(jax.jit(lambda s: s.replace(x=s.x + 1.0))(moved).x) == 4.0
+    with pytest.raises(TypeError):
+        m_state.replace(not_a_field=0.0)
+    with pytest.raises(AttributeError):
+        _ = m_state.not_a_field
 
-        def cond_fn(val):
-            return jnp.logical_and(jnp.logical_not(val[3]), val[4] < 100000)
+    assert_bitwise(pickle.loads(pickle.dumps(m_state)), m_state, "pickled state")
 
-        def step_fn(val):
-            obs, state, key, _, steps = val
-            key, action_key, step_key = jrandom.split(key, 3)
-            action = wrapped_env.action_space(w_env_params).sample(action_key)
-            next_obs, delta_obs, next_state, rew, done, info = wrapped_env.step(action, state, w_env_params, step_key)
+    # Every way of building a state gives a metrics state the wrapper can step from
+    obs, _, stepped, _, _, _ = m_env.step(jnp.zeros(3), m_state, m_params, jrandom.key(1))
+    for rebuilt in (m_env.get_state(obs, m_params),
+                    m_env.generative_step(jnp.zeros(3), obs, m_params, jrandom.key(2))[2]):
+        assert isinstance(rebuilt, MetricsEnvState)
+        m_env.step(jnp.zeros(3), rebuilt, m_params, jrandom.key(3))
 
-            return (next_obs, next_state, key, done, steps + 1)
 
-        key, reset_key = jrandom.split(self.key)
-        init_obs, init_state = wrapped_env.reset(w_env_params, reset_key)
-
-        final_obs, final_state, _, hit_done, steps_taken = jax.lax.while_loop(
-            cond_fn, step_fn, (init_obs, init_state, key, False, 0)
-        )
-
-        assert hit_done, f"Environment {env_name} did not reach a done state."
-
-        chex.assert_tree_all_finite(final_obs)
-
-        if normalised:
-            low_bound = wrapped_env.observation_space(w_env_params).low
-            high_bound = wrapped_env.observation_space(w_env_params).high
-
-            assert jnp.all(final_obs >= low_bound - self.error), "Autoreset observation is below normalised bounds"
-            assert jnp.all(final_obs <= high_bound + self.error), "Autoreset observation is above normalised bounds"
-
-            unnorm_final_obs = wrapped_env.unnormalise_obs(final_obs, w_env_params)
-            chex.assert_tree_all_finite(unnorm_final_obs)
-
-    def test_metrics(self, env_name, cont_state, cont_action, normalised):
-        """Metrics wrapper tracks episode returns and leaves the underlying env unchanged"""
-        env, env_params = make_or_skip(env_name, cont_state, cont_action,
-                                       normalised=normalised, autoreset=True, metrics=False)
-        m_env, m_env_params = make_or_skip(env_name, cont_state, cont_action,
-                                           normalised=normalised, autoreset=True, metrics=True)
-
-        key, reset_key = jrandom.split(self.key)
-        obs, state = env.reset(env_params, reset_key)
-        m_obs, m_state = m_env.reset(m_env_params, reset_key)
-        chex.assert_trees_all_close(obs, m_obs, atol=self.error)
-
-        def scan_step(carry, step_key):
-            state, m_state = carry
-            action_key, step_key = jrandom.split(step_key)
-            action = env.action_space(env_params).sample(action_key)
-            nobs, _, nstate, reward, done, _ = env.step(action, state, env_params, step_key)
-            m_nobs, _, m_nstate, m_reward, m_done, m_info = m_env.step(action, m_state, m_env_params, step_key)
-            return (nstate, m_nstate), (nobs, reward, done, m_nobs, m_reward, m_done, m_info)
-
-        step_keys = jrandom.split(key, self.num_steps)
-        _, (nobs, rewards, dones, m_nobs, m_rewards, m_dones, m_info) = jax.lax.scan(scan_step, (state, m_state), step_keys)
-
-        chex.assert_trees_all_close(nobs, m_nobs, atol=self.error)
-        chex.assert_trees_all_close(rewards, m_rewards, atol=self.error)
-        chex.assert_trees_all_equal(dones, m_dones)
-        chex.assert_trees_all_equal(m_info["timestep"], jnp.arange(1, self.num_steps + 1))
-
-        # Returned episode return should equal the reward summed since the previous done
-        episode_ids = jnp.concatenate([jnp.zeros(1, dtype=int), jnp.cumsum(dones)[:-1]])
-        episode_sums = jax.ops.segment_sum(rewards, episode_ids, num_segments=self.num_steps)
-        expected = episode_sums[episode_ids][dones]
-        chex.assert_trees_all_close(m_info["returned_episode_returns"][dones], expected, rtol=1e-6, atol=self.error)
-
+def test_metrics_window_must_be_positive():
+    env, _ = make_or_skip("LogisticMap-v0", True, True)
+    with pytest.raises(ValueError):
+        MetricsWrapper(env, window=0)

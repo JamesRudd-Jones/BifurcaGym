@@ -7,6 +7,17 @@ from typing import Any, Dict, Tuple
 from bifurcagym.envs import EnvState, EnvParams
 
 
+# Using fold in as the step gets key itself, unchanged from the unwrapped env, and split(key, n)[i] equals
+# fold_in(key, i)
+# Using just split would hand the reset the same randomness as a step that splits its key. 2**31 - 1 only collides with
+# splits into 2**31 keys
+RESET_KEY_DATA = 2 ** 31 - 1
+
+
+def reset_key_from_step_key(key: chex.PRNGKey) -> chex.PRNGKey:
+    return jrandom.fold_in(key, RESET_KEY_DATA)
+
+
 class AutoResetWrapper(object):
     def __init__(self, wrapped_autoreset_env):
         """
@@ -31,13 +42,10 @@ class AutoResetWrapper(object):
              key: chex.PRNGKey,
              ) -> Tuple[chex.Array, chex.Array, EnvState, jnp.ndarray, jnp.ndarray, Dict[Any, Any]]:
         obs_st, delta_obs_st, state_st, reward, done, info = self._wrapped_autoreset_env.step(action, state, params, key)
-        key, key_reset = jrandom.split(key)
-        obs_re, state_re = self._wrapped_autoreset_env.reset(params, key_reset)
-        # Auto-reset environment based on termination
+        obs_re, state_re = self._wrapped_autoreset_env.reset(params, reset_key_from_step_key(key))
         state = jax.tree.map(lambda x, y: jax.lax.select(done, x, y), state_re, state_st)
         obs = jax.lax.select(done, obs_re, obs_st)
         delta_obs = jax.lax.select(done, jnp.zeros_like(delta_obs_st), delta_obs_st)
-        # TODO unsure if this best approach will think about it more concretely
         return obs, delta_obs, state, reward, done, info
 
     def __getattr__(self, attr):

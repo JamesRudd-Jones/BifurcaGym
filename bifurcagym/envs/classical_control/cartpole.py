@@ -52,7 +52,7 @@ class CartPoleCSDA(base_env.BaseEnvironment):
         self.max_steps_in_ep: int = 500
         self.substeps: int = 2
 
-        self.periodic_dim: chex.Array = jnp.array((0, 0, 1, 0))  # TODO is this the best way?
+        self.periodic_dim: chex.Array = jnp.array((0, 0, 1, 0))  # theta wraps on [-pi, pi)
 
         self.action_array: chex.Array = jnp.array((0.0, 1.0, -1.0))
 
@@ -88,7 +88,7 @@ class CartPoleCSDA(base_env.BaseEnvironment):
         reward, done = self.reward_and_done_function(input_action, state, new_state, params, key)
 
         return (self.get_obs(new_state),
-                self.get_obs(new_state) - self.get_obs(state),
+                self.get_delta_obs(self.get_obs(state), self.get_obs(new_state), params),
                 new_state,
                 reward,
                 done,
