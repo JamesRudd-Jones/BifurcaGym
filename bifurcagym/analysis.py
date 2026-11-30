@@ -16,7 +16,6 @@ from bifurcagym import spaces
 _WRAPPER_ATTRS = ("_wrapped_metrics_env",
                   "_wrapped_autoreset_env",
                   "_wrapped_normalised_env",
-                  "_wrapped_periodic_env",
                   )
 
 _MAX_DEFAULT_EXPONENTS = 512  # limit to prevent too much computational load

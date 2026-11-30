@@ -164,6 +164,9 @@ def test_classify_logistic_regimes(r, verdict, period):
                           ("Lorenz63-v0", {"rho": 10.0}, "fixed point", False),
                           ("Pendulum-v0", {"max_speed": 1e6}, "regular", True),  # frictionless swing
                           ("DoubleGyreFlow-v0", {}, "chaotic", True),  # area preserving flow
+                          ("CatMap-v0", {}, "chaotic", True),  # area preserving map
+                          # ln 1.99 + ln 0.5 = -0.005, small but exact, so not conservative
+                          ("SkewProduct-v0", {}, "chaotic", False),
                           ])
 def test_classify_dynamics(env_id, params_changes, verdict, conservative):
     env, params = bifurcagym.make(env_id, cont_state=True, cont_action=True)

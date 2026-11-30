@@ -24,13 +24,20 @@ overheads between the environment and the agent for Reinforcement Learning/Optim
 
 Since both Model-Based and Model-Free methods are typically used for these types of environments, we ensure that 
 BifurcaGym environments are set up to provide the correct outputs and wrappers for both. For example outputs also 
-contain delta obs (the change in observation between steps) as this is amenable for Model-Based setups. There is also a 
-function called get_delta_obs that ensures correct periodicity is applied for certain environments if you are using a 
-dynamics model to predict the transition change rather than just the next observation.
+contain delta obs (the change in observation between steps) as this is amenable for Model-Based setups. Every env also 
+has `apply_delta_obs(obs, delta_obs, params)`, which wraps periodic dimensions (angles, torus coordinates) back onto the 
+domain, so a dynamics model can predict the transition change rather than the next observation. Envs declare these 
+dimensions with `periodic_dim`.
 
 Environments can come in various discrete/continuous state and action space combinations, which can be easily selected 
-when loading the environment. Wrappers are made for normalising state and action spaces as well as auto-resetting the 
-environment to enable easy Jax based environment rollouts using jax.lax.scan. 
+when loading the environment. Optional wrappers, none of which change the dynamics (wrapped state, reward and done 
+trajectories are tested bitwise equal to the bare env's) are:
+
+- `normalised=True` maps observations and continuous actions from the space bounds onto [-1, 1];
+- `autoreset=True` resets on done inside `step`, for rollouts with `jax.lax.scan`;
+- `metrics=True` logs episode returns and lengths on every done, and the mean reward over every `metrics_window` steps 
+  for continuing tasks. Its state reads and replaces fields like the env's own (`state.x`, `state.replace(x=...)`), 
+  with the env's state itself at `state.env_state`.
 
 We also easily allow a generative step so that observations can be fed into the env, again useful for some Model-Based 
 RL setups that utilise generative dynamics models.
@@ -94,34 +101,34 @@ process has to use the same precision, and arrays created before the first `make
 `partial` marks environments where the observation is a partial view of the state, so `generative_step` is not
 available (it is also unavailable for discrete state versions, as observations are projections of the state).
 
-| Environment | ID | State Space | Action Space | Obs Dim | Action Dim | Working | Reference |
-|:--|:--|:--:|:--:|:--:|:--:|:--:|:--|
-| Acrobot | `Acrobot-v0` | C | D/C | 6 | 1 | Y | [Code](https://github.com/RobertTLange/gymnax/blob/main/gymnax/environments/classic_control/acrobot.py); [Paper](http://users.cms.caltech.edu/~murray/preprints/erl-M91-46.pdf) |
-| Cartpole | `CartPole-v0` | C | D/C | 4 | 1 | Y | [Code](https://github.com/fusion-ml/trajectory-information-rl); [Paper](https://ieeexplore.ieee.org/document/6313077) |
-| N Cartpole | `NCartPole-v0` | C | D/C | 6 | 1 | Y | [Info](https://sharpneat.sourceforge.io/research/cart-pole/cart-pole-equations.html) |
-| N Pendulum | `NPendulum-v0` | C | D/C | 4 | 1 | Y |  |
-| Pendulum | `Pendulum-v0` | C | D/C | 2 | 1 | Y | [Code](https://github.com/fusion-ml/trajectory-information-rl) |
-| Wet Chicken | `WetChicken-v0` | D/C | D/C | 2 | 2 | Y | [Code](https://github.com/LAVA-LAB/improved_spi/blob/main/wetChicken.py); [Paper](https://www.tu-ilmenau.de/fileadmin/Bereiche/IA/neurob/Publikationen/conferences_int/2009/Hans-ICANN-2009.pdf) |
-| Arnold–Beltrami–Childress Flow | `ABCFlow-v0` | C | D/C | 3 | 3 | Y | [Info](https://en.wikipedia.org/wiki/Arnold%E2%80%93Beltrami%E2%80%93Childress_flow) |
-| Bickley Jet Flow | `BickleyJetFlow-v0` | C | D/C | 3 | 2 | Y | [Info](https://en.wikipedia.org/wiki/Bickley_jet) |
-| Chua | `Chua-v0` | C | D/C | 3 | 2 | Y | [Info](http://www.scholarpedia.org/article/Chua_circuit) |
-| Double Gyre Flow (`n_gyre_rows` rows of 2 gyres) | `DoubleGyreFlow-v0` | C | D/C | 3 | 2 | Y | [Paper](https://www.nature.com/articles/s41467-021-27015-y.pdf); [Info](https://shaddenlab.berkeley.edu/uploads/LCS-tutorial/examples.html) |
-| 1D Kuramoto–Sivashinsky | `KS-v0` | C (partial) | D/C | 8 | 4 | Y | [Paper](https://royalsocietypublishing.org/doi/10.1098/rspa.2019.0351) |
-| Lorenz63 | `Lorenz63-v0` | C | D/C | 3 | 3 | Y | [Paper](https://npg.copernicus.org/articles/31/319/2024/npg-31-319-2024.pdf); [Info](https://en.wikipedia.org/wiki/Lorenz_system) |
-| R&ouml;ssler | `Rossler-v0` | C | D/C | 3 | 3 | Y | [Info](http://www.scholarpedia.org/article/Rossler_attractor) |
-| Arnold's Cat Map | `CatMap-v0` | C | D/C | 2 | 2 | Y | [Info](https://en.wikipedia.org/wiki/Arnold%27s_cat_map) |
-| H&eacute;non Map | `HenonMap-v0` | D/C | D/C | 2 | 2 | Y | [Info](https://en.wikipedia.org/wiki/H%C3%A9non_map) |
-| Ikeda Map | `IkedaMap-v0` | C | D/C | 2 | 1 | Y | [Info](https://en.wikipedia.org/wiki/Ikeda_map) |
-| Logistic Map | `LogisticMap-v0` | D/C | D/C | 1 | 1 | Y | [Paper](https://pubs.aip.org/aip/cha/article/9/3/775/136623/Optimal-chaos-control-through-reinforcement); [Info](https://blbadger.github.io/logistic-map.html#mjx-eqn-eq1) |
-| Lozi Map | `LoziMap-v0` | C | D/C | 2 | 2 | Y | [Info](https://en.wikipedia.org/wiki/Lozi_map) |
-| Skew Product (driver observed, or hidden with `observe_driver=False`) | `SkewProduct-v0` | C (partial if hidden) | D/C | 2 | 1 | Y |  |
-| Standard Map | `StandardMap-v0` | C | D/C | 2 | 1 | Y | [Info](http://www.scholarpedia.org/article/Chirikov_standard_map) |
-| Tent Map | `TentMap-v0` | D/C | D/C | 1 | 1 | Y | [Info](https://en.wikipedia.org/wiki/Tent_map) |
-| Fluidic Pinball | `FluidicPinball-v0` | C (partial) | D/C | 360 | 3 | Y |  |
-| Kolmogorov Flow (HydroGym) | `HydroGym-Kolmogorov-v0` | C (partial) | D/C | 64 | 4 | Y | [Code](https://github.com/dynamicslab/hydrogym); [Paper](https://proceedings.mlr.press/v283/lagemann25a.html) |
-| Turbulent Channel Flow (HydroGym) | `HydroGym-Channel-v0` | C (partial) | C | 128 | 24 | Y | [Code](https://github.com/dynamicslab/hydrogym); [Paper](https://proceedings.mlr.press/v283/lagemann25a.html) |
-| Hopper (MJX) | `Hopper-v0` | C (partial) | D/C | 11 | 3 | Y | [Code](https://gymnasium.farama.org/environments/mujoco/hopper/); [Info](https://mujoco.readthedocs.io/en/stable/mjx.html) |
-| Walker2d (MJX) | `Walker2d-v0` | C (partial) | D/C | 17 | 6 | Y | [Code](https://gymnasium.farama.org/environments/mujoco/walker2d/); [Info](https://mujoco.readthedocs.io/en/stable/mjx.html) |
+| Environment | ID | State Space | Action Space | Obs Dim | Action Dim | Reference |
+|:--|:--|:--:|:--:|:--:|:--:|:--|
+| Acrobot | `Acrobot-v0` | C | D/C | 6 | 1 | [Code](https://github.com/RobertTLange/gymnax/blob/main/gymnax/environments/classic_control/acrobot.py); [Paper](http://users.cms.caltech.edu/~murray/preprints/erl-M91-46.pdf) |
+| Cartpole | `CartPole-v0` | C | D/C | 4 | 1 | [Code](https://github.com/fusion-ml/trajectory-information-rl); [Paper](https://ieeexplore.ieee.org/document/6313077) |
+| N Cartpole | `NCartPole-v0` | C | D/C | 6 | 1 | [Info](https://sharpneat.sourceforge.io/research/cart-pole/cart-pole-equations.html) |
+| N Pendulum | `NPendulum-v0` | C | D/C | 4 | 1 |  |
+| Pendulum | `Pendulum-v0` | C | D/C | 2 | 1 | [Code](https://github.com/fusion-ml/trajectory-information-rl) |
+| Wet Chicken | `WetChicken-v0` | D/C | D/C | 2 | 2 | [Code](https://github.com/LAVA-LAB/improved_spi/blob/main/wetChicken.py); [Paper](https://www.tu-ilmenau.de/fileadmin/Bereiche/IA/neurob/Publikationen/conferences_int/2009/Hans-ICANN-2009.pdf) |
+| Arnold–Beltrami–Childress Flow | `ABCFlow-v0` | C | D/C | 3 | 3 | [Info](https://en.wikipedia.org/wiki/Arnold%E2%80%93Beltrami%E2%80%93Childress_flow) |
+| Bickley Jet Flow | `BickleyJetFlow-v0` | C | D/C | 3 | 2 | [Info](https://en.wikipedia.org/wiki/Bickley_jet) |
+| Chua | `Chua-v0` | C | D/C | 3 | 2  | [Info](http://www.scholarpedia.org/article/Chua_circuit) |
+| Double Gyre Flow (`n_gyre_rows` rows of 2 gyres) | `DoubleGyreFlow-v0` | C | D/C | 3 | 2  | [Paper](https://www.nature.com/articles/s41467-021-27015-y.pdf); [Info](https://shaddenlab.berkeley.edu/uploads/LCS-tutorial/examples.html) |
+| 1D Kuramoto–Sivashinsky | `KS-v0` | C (partial) | D/C | 8 | 4  | [Paper](https://royalsocietypublishing.org/doi/10.1098/rspa.2019.0351) |
+| Lorenz63 | `Lorenz63-v0` | C | D/C | 3 | 3 | [Paper](https://npg.copernicus.org/articles/31/319/2024/npg-31-319-2024.pdf); [Info](https://en.wikipedia.org/wiki/Lorenz_system) |
+| R&ouml;ssler | `Rossler-v0` | C | D/C | 3 | 3 | [Info](http://www.scholarpedia.org/article/Rossler_attractor) |
+| Arnold's Cat Map | `CatMap-v0` | C | D/C | 2 | 2 | [Info](https://en.wikipedia.org/wiki/Arnold%27s_cat_map) |
+| H&eacute;non Map | `HenonMap-v0` | D/C | D/C | 2 | 2 | [Info](https://en.wikipedia.org/wiki/H%C3%A9non_map) |
+| Ikeda Map | `IkedaMap-v0` | C | D/C | 2 | 1 | [Info](https://en.wikipedia.org/wiki/Ikeda_map) |
+| Logistic Map | `LogisticMap-v0` | D/C | D/C | 1 | 1 | [Paper](https://pubs.aip.org/aip/cha/article/9/3/775/136623/Optimal-chaos-control-through-reinforcement); [Info](https://blbadger.github.io/logistic-map.html#mjx-eqn-eq1) |
+| Lozi Map | `LoziMap-v0` | C | D/C | 2 | 2 | [Info](https://en.wikipedia.org/wiki/Lozi_map) |
+| Skew Product (driver observed, or hidden with `observe_driver=False`) | `SkewProduct-v0` | C (partial if hidden) | D/C | 2 | 1 |  |
+| Standard Map | `StandardMap-v0` | C | D/C | 2 | 1 | [Info](http://www.scholarpedia.org/article/Chirikov_standard_map) |
+| Tent Map | `TentMap-v0` | D/C | D/C | 1 | 1 | [Info](https://en.wikipedia.org/wiki/Tent_map) |
+| Fluidic Pinball | `FluidicPinball-v0` | C (partial) | D/C | 360 | 3 |  |
+| Kolmogorov Flow (HydroGym) | `HydroGym-Kolmogorov-v0` | C (partial) | D/C | 64 | 4 | [Code](https://github.com/dynamicslab/hydrogym); [Paper](https://proceedings.mlr.press/v283/lagemann25a.html) |
+| Turbulent Channel Flow (HydroGym) | `HydroGym-Channel-v0` | C (partial) | C | 128 | 24 | [Code](https://github.com/dynamicslab/hydrogym); [Paper](https://proceedings.mlr.press/v283/lagemann25a.html) |
+| Hopper (MJX) | `Hopper-v0` | C (partial) | D/C | 11 | 3 | [Code](https://gymnasium.farama.org/environments/mujoco/hopper/); [Info](https://mujoco.readthedocs.io/en/stable/mjx.html) |
+| Walker2d (MJX) | `Walker2d-v0` | C (partial) | D/C | 17 | 6 | [Code](https://gymnasium.farama.org/environments/mujoco/walker2d/); [Info](https://mujoco.readthedocs.io/en/stable/mjx.html) |
 
 ### Dynamics
 
@@ -135,27 +142,27 @@ Lyapunov times fit in an episode, the Kaplan–Yorke dimension, and the returns 
 <!-- dynamics-table:start -->
 | Env | Role | Structure | Energy | Forcing | Hyperbolicity | Measured | λ₁ / step | λ₁ / time | Lyapunov time | e-folds / episode | KY dim | Zero ctrl return | Random return |
 |:--|:--|:--|:--|:--|:--|:--:|--:|--:|--:|--:|--:|--:|--:|
-| `Acrobot-v0` | swing-up | ODE | conservative | autonomous | non-hyperbolic | regular | 9.96e-05 | 0.000498 | 2.01e+03 | 0.199 | 1.74 | -2e+03 | -2e+03 |
-| `CartPole-v0` | reference | ODE | dissipative | autonomous | n/a | fixed point | 0 | 0 | – | 0 | 1 | 16.6 | 3.23 |
-| `NCartPole-v0` | swing-up | ODE | dissipative | autonomous | non-hyperbolic | fixed point | 0 | 0 | – | 0 | 1 | 0.00463 | 0.0547 |
-| `NPendulum-v0` | swing-up | ODE | conservative | autonomous | non-hyperbolic | mixed (1/4 chaotic) | 0.00636 | 0.127 | 7.86 | 6.36 | 3.99 | -1.57e+04 | -1.58e+04 |
-| `Pendulum-v0` | reference | ODE | conservative | autonomous | n/a | regular | 0.000342 | 0.00683 | 146 | 0.342 | 2 | -6.04e+03 | -7.1e+03 |
-| `WetChicken-v0` | reference | map | stochastic | autonomous | n/a | stochastic (not assessed) | – | – | – | – | – | -1.85e+03 | -1.77e+03 |
-| `ABCFlow-v0` | navigate | ODE | conservative | autonomous | non-hyperbolic | mixed (2/4 chaotic) | 0.00215 | 0.043 | 23.2 | 21.5 | 3 | -100 | -91.9 |
-| `BickleyJetFlow-v0` | navigate | ODE | conservative | forced | non-hyperbolic | mixed (2/4 chaotic) | 0.000861 | 0.00861 | 116 | 0.431 | 2 | 5 | 5 |
-| `Chua-v0` | suppress | ODE | dissipative | autonomous | non-hyperbolic | chaotic | 0.00461 | 0.461 | 2.17 | 92.2 | 2.11 | 7.9e+03 | 7.88e+03 |
-| `DoubleGyreFlow-v0` | navigate | ODE | conservative | forced | non-hyperbolic | chaotic | 0.0105 | 0.105 | 9.5 | 21.1 | 2 | 4.93 | -3.33 |
-| `KS-v0` | suppress | PDE | dissipative | autonomous | non-hyperbolic | chaotic | 0.00278 | 0.0556 | 18 | 27.8 | – | -1.41e+05 | -1.2e+05 |
-| `Lorenz63-v0` | suppress | ODE | dissipative | autonomous | singular hyperbolic | chaotic | 0.00896 | 0.896 | 1.12 | 179 | 2.06 | 7.41e+03 | 7.36e+03 |
-| `Rossler-v0` | suppress | ODE | dissipative | autonomous | non-hyperbolic | chaotic | 0.00113 | 0.0565 | 17.7 | 11.3 | 2.01 | 4.56e+03 | 4.4e+03 |
-| `HenonMap-v0` | suppress | map | dissipative | autonomous | non-hyperbolic | chaotic | 0.42 | – | 2.38 | 420 | 1.26 | 466 | 460 |
-| `IkedaMap-v0` | suppress | map | dissipative | autonomous | non-hyperbolic | chaotic | 0.514 | – | 1.95 | 1.03e+03 | 1.71 | 871 | 177 |
-| `LogisticMap-v0` | suppress | map | non-invertible | autonomous | non-hyperbolic | chaotic | 0.431 | – | 2.32 | 129 | 1 | -21.1 | -23.1 |
-| `LoziMap-v0` | suppress | map | dissipative | autonomous | hyperbolic | chaotic | 0.468 | – | 2.14 | 468 | 1.4 | 433 | 434 |
-| `TentMap-v0` | suppress | map | non-invertible | autonomous | hyperbolic | chaotic | 0.693 | – | 1.44 | 346 | 1 | -54.8 | -49.3 |
-| `CatMap-v0` | suppress | map | conservative | autonomous | hyperbolic | chaotic | 0.962 | – | 1.04 | 962 | 2 | 393 | 393 |
-| `StandardMap-v0` | suppress | map | conservative | autonomous | non-hyperbolic | chaotic | 0.133 | – | 7.53 | 133 | 2 | 438 | 317 |
-| `SkewProduct-v0` | navigate | map | non-invertible | forced | hyperbolic | chaotic | 0.688 | – | 1.45 | 688 | 1.99 | 376 | 362 |
+| `Acrobot-v0` | Swing-up | ODE | Conservative | Autonomous | Non-hyperbolic | Regular | 9.96e-05 | 0.000498 | 2.01e+03 | 0.199 | 1.74 | -2e+03 | -2e+03 |
+| `CartPole-v0` | Reference | ODE | Dissipative | Autonomous | N/A | Fixed point | 0 | 0 | – | 0 | 1 | 16.6 | 3.23 |
+| `NCartPole-v0` | Swing-up | ODE | Dissipative | Autonomous | Non-hyperbolic | Fixed point | 0 | 0 | – | 0 | 1 | 0.00463 | 0.0547 |
+| `NPendulum-v0` | Swing-up | ODE | Conservative | Autonomous | Non-hyperbolic | Mixed (1/4 chaotic) | 0.00636 | 0.127 | 7.86 | 6.36 | 3.99 | -1.57e+04 | -1.58e+04 |
+| `Pendulum-v0` | Reference | ODE | Conservative | Autonomous | N/A | Regular | 0.000342 | 0.00683 | 146 | 0.342 | 2 | -6.04e+03 | -7.1e+03 |
+| `WetChicken-v0` | Reference | Map | Stochastic | Autonomous | N/A | Stochastic (not assessed) | – | – | – | – | – | -1.85e+03 | -1.77e+03 |
+| `ABCFlow-v0` | Navigate | ODE | Conservative | Autonomous | Non-hyperbolic | Mixed (2/4 chaotic) | 0.00215 | 0.043 | 23.2 | 21.5 | 3 | -100 | -91.9 |
+| `BickleyJetFlow-v0` | Navigate | ODE | Conservative | Forced | Non-hyperbolic | Mixed (2/4 chaotic) | 0.000861 | 0.00861 | 116 | 0.431 | 2 | 5 | 5 |
+| `Chua-v0` | Suppress | ODE | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.00461 | 0.461 | 2.17 | 92.2 | 2.11 | 7.9e+03 | 7.88e+03 |
+| `DoubleGyreFlow-v0` | Navigate | ODE | Conservative | Forced | Non-hyperbolic | Chaotic | 0.0105 | 0.105 | 9.5 | 21.1 | 2 | 4.93 | -3.33 |
+| `KS-v0` | Suppress | PDE | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.00278 | 0.0556 | 18 | 27.8 | – | -1.41e+05 | -1.2e+05 |
+| `Lorenz63-v0` | Suppress | ODE | Dissipative | Autonomous | Singular hyperbolic | Chaotic | 0.00896 | 0.896 | 1.12 | 179 | 2.06 | 7.41e+03 | 7.36e+03 |
+| `Rossler-v0` | Suppress | ODE | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.00113 | 0.0565 | 17.7 | 11.3 | 2.01 | 4.56e+03 | 4.4e+03 |
+| `HenonMap-v0` | Suppress | Map | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.42 | – | 2.38 | 420 | 1.26 | 466 | 460 |
+| `IkedaMap-v0` | Suppress | Map | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.514 | – | 1.95 | 1.03e+03 | 1.71 | 871 | 177 |
+| `LogisticMap-v0` | Suppress | Map | Non-invertible | Autonomous | Non-hyperbolic | Chaotic | 0.431 | – | 2.32 | 129 | 1 | -21.1 | -23.1 |
+| `LoziMap-v0` | Suppress | Map | Dissipative | Autonomous | Hyperbolic | Chaotic | 0.468 | – | 2.14 | 468 | 1.4 | 433 | 434 |
+| `TentMap-v0` | Suppress | Map | Non-invertible | Autonomous | Hyperbolic | Chaotic | 0.693 | – | 1.44 | 346 | 1 | -54.8 | -49.3 |
+| `CatMap-v0` | Suppress | Map | Conservative | Autonomous | Hyperbolic | Chaotic | 0.962 | – | 1.04 | 962 | 2 | 393 | 393 |
+| `StandardMap-v0` | Suppress | Map | Conservative | Autonomous | Non-hyperbolic | Chaotic | 0.133 | – | 7.53 | 133 | 2 | 438 | 317 |
+| `SkewProduct-v0` | Navigate | Map | Non-invertible | Forced | Hyperbolic | Chaotic | 0.688 | – | 1.45 | 688 | 1.99 | 376 | 362 |
 <!-- dynamics-table:end -->
 
 For CFD-scale flow control we wrap [HydroGym](https://github.com/dynamicslab/hydrogym) rather than reimplementing it.

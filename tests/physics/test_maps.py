@@ -272,6 +272,101 @@ def test_lyapunov_exponents_match_known_values(case):
     np.testing.assert_allclose(exponents, expected, atol=tol)
 
 
+# # # Period-k targets (OGY): suppress an unstable period-k orbit rather than the fixed point
+########################################################################################################################
+PERIODIC_TARGET_CASES = {
+    # case: (env class, textbook map, periods that exist on the attractor, periods that do not)
+    "LogisticMap": (logistic_map.LogisticMapCSCA, lambda p: logistic(p.init_r), (2, 4, 5, 6), (3,)),  # 3 needs r > 3.83
+    "HenonMap": (henon_map.HenonMapCSCA, henon, (2, 4, 6), (3, 5)),  # none of period 3 or 5 (Davidchack and Lai 1999)
+    "IkedaMap": (ikeda_map.IkedaMapCSCA, ikeda, (2, 3, 4, 5, 6), ()),
+    "LoziMap": (lozi_map.LoziMapCSCA, lozi, (2, 4, 6), (3, 5)),
+}
+PERIODIC_TARGETS = [(case, k) for case, (_, _, periods, _) in PERIODIC_TARGET_CASES.items() for k in periods]
+MISSING_TARGETS = [(case, k) for case, (_, _, _, periods) in PERIODIC_TARGET_CASES.items() for k in periods]
+
+
+def vector_map(f):
+    """The textbook maps on (dim,) vectors, the logistic and tent ones are written for scalars"""
+    return lambda s: jnp.atleast_1d(f(s))
+
+
+@pytest.mark.parametrize("case, k", PERIODIC_TARGETS)
+def test_periodic_target_is_an_unstable_orbit_of_minimal_period_k_on_the_attractor(case, k):
+    env_cls, textbook, _, _ = PERIODIC_TARGET_CASES[case]
+    env = env_cls(target_period=k)
+    params = env.default_params
+    f = vector_map(textbook(params))
+    orbit = env.target_orbit(params)
+    assert orbit.shape[0] == k
+
+    # It is an orbit of the textbook map, f carries each point onto the next
+    np.testing.assert_allclose(jax.vmap(f)(orbit), jnp.roll(orbit, -1, axis=0), atol=1e-9)
+
+    # Minimal period exactly k, not a fixed point or shorter cycle traversed k / j times
+    distinct = np.linalg.norm(np.asarray(orbit)[:, None] - np.asarray(orbit)[None], axis=-1)
+    assert np.all(distinct[~np.eye(k, dtype=bool)] > 1e-6)
+
+    def f_k(x):
+        return jax.lax.fori_loop(0, k, lambda _, y: f(y), x)
+
+    multiplier = np.max(np.abs(np.linalg.eigvals(np.asarray(jax.jacfwd(f_k)(orbit[0])))))
+    assert multiplier > 1, f"{case} period {k}: leading multiplier {multiplier}, not unstable"
+
+    # The uncontrolled attractor passes close to every point
+    obs, _ = env.reset(params, jrandom.key(7))
+    _, attractor = jax.lax.scan(lambda s, _: (f(s), f(s)), jnp.atleast_1d(obs), None, 50_000)
+    gaps = jnp.min(jnp.linalg.norm(attractor[1000:, None] - orbit[None], axis=-1), axis=0)
+    assert float(jnp.max(gaps)) < 0.02
+
+
+@pytest.mark.parametrize("case, k", MISSING_TARGETS)
+def test_periodic_target_raises_when_the_attractor_has_no_such_orbit(case, k):
+    env_cls, _, _, _ = PERIODIC_TARGET_CASES[case]
+    with pytest.raises(ValueError, match=f"No unstable period {k} orbit"):
+        env_cls(target_period=k)
+
+
+def test_period_two_targets_match_closed_forms():
+    """Logistic: x = (r + 1 +- sqrt((r + 1)(r - 3))) / 2r. Henon: x = (1 - b +- sqrt(4a - 3(1 - b)^2)) / 2a, y = b x'"""
+    r = logistic_map.EnvParams().init_r
+    logistic_points = (r + 1 + np.array((-1, 1)) * np.sqrt((r + 1) * (r - 3))) / (2 * r)
+    env = logistic_map.LogisticMapCSCA(target_period=2)
+    np.testing.assert_allclose(np.sort(np.asarray(env.target_orbit(env.default_params))[:, 0]), logistic_points,
+                               atol=1e-10)
+
+    a, b = henon_map.EnvParams().init_a, henon_map.EnvParams().init_b
+    henon_xs = (1 - b + np.array((-1, 1)) * np.sqrt(4 * a - 3 * (1 - b) ** 2)) / (2 * a)
+    henon_points = np.stack((henon_xs, b * henon_xs[::-1]), axis=1)
+    env = henon_map.HenonMapCSCA(target_period=2)
+    np.testing.assert_allclose(np.asarray(env.target_orbit(env.default_params)), henon_points, atol=1e-10)
+
+
+@pytest.mark.parametrize("case", PERIODIC_TARGET_CASES.keys())
+def test_following_the_periodic_target_scores_full_reward(case):
+    """On the orbit with zero control the next state is the next orbit point, the best reward the map gives"""
+    env_cls, _, _, _ = PERIODIC_TARGET_CASES[case]
+    env = env_cls(target_period=2)
+    params = env.default_params
+    best = 0.0 if case == "LogisticMap" else 1.0  # -d^2 for the logistic map, exp(-d / sigma) for the rest
+
+    for point in env.target_orbit(params):
+        _, _, _, reward, _, _ = env.generative_step(jnp.zeros(env.action_space(params).shape), point, params,
+                                                    jrandom.key(0))
+        np.testing.assert_allclose(reward, best, atol=1e-9)
+
+
+@pytest.mark.parametrize("case", PERIODIC_TARGET_CASES.keys())
+def test_period_one_target_is_the_fixed_point(case):
+    """The default keeps the original fixed point target and reward scale"""
+    env_cls, _, _, _ = PERIODIC_TARGET_CASES[case]
+    env = env_cls()
+    params = env.default_params
+    fixed_point = params.fixed_point if hasattr(params, "fixed_point") else env.fixed_point
+
+    np.testing.assert_allclose(env.target_orbit(params), jnp.atleast_1d(fixed_point)[None])
+    assert env.target_period == 1
+
+
 # # # Reset distributions
 ########################################################################################################################
 @pytest.mark.parametrize("case", make_cases().keys())
