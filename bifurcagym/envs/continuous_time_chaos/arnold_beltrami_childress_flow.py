@@ -161,7 +161,7 @@ class ABCFlowCSCA(base_env.BaseEnvironment):
                                  ) -> Tuple[chex.Array, chex.Array]:
         if self.lipschitz_reward:
             dist_tp1 = self._torus_dist_to_goal(jnp.array((state_tp1.x, state_tp1.y, state_tp1.z)))
-            return -dist_tp1, state_tp1.time >= self.max_steps_in_ep
+            return -dist_tp1, jnp.array(False)
         # Distance to target on torus with periodic BCs
         dx = self._torus_delta(state_t.x, self.goal_state[0])
         dy = self._torus_delta(state_t.y, self.goal_state[1])
@@ -173,9 +173,7 @@ class ABCFlowCSCA(base_env.BaseEnvironment):
         reward = jnp.array(-0.01)  # time penalty
         reward += jax.lax.select(reached, 10.0, 0.0)
 
-        fin_done = jnp.logical_or(reached, state_tp1.time >= self.max_steps_in_ep)
-
-        return reward, fin_done
+        return reward, reached
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_speed, params.max_speed)

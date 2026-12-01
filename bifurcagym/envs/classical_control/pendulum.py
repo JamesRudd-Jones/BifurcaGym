@@ -92,9 +92,7 @@ class PendulumCSDA(base_env.BaseEnvironment):
         action_t = self.action_convert(input_action_t, params)
         costs = self._angle_normalise(state_tp1.theta) ** 2 + 0.1 * state_tp1.theta_dot ** 2 + 0.001 * (action_t ** 2)
 
-        done = jnp.array(state_tp1.time >= self.max_steps_in_ep)  # TODO state_t or state_tp1
-
-        return -costs, done
+        return -costs, jnp.array(False)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return self.action_array[action.squeeze()] * params.max_torque

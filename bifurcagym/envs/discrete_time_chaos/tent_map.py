@@ -92,9 +92,7 @@ class TentMapCSCA(base_env.BaseEnvironment):
                                  ) -> Tuple[chex.Array, chex.Array]:
         reward = -jnp.abs(state_tp1.x - params.fixed_point) ** 2
 
-        done = state_tp1.time >= self.max_steps_in_ep
-
-        return reward, done
+        return reward, jnp.array(False)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()

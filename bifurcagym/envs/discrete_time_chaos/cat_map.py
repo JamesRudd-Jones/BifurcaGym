@@ -88,9 +88,7 @@ class CatMapCSCA(base_env.BaseEnvironment):
         distance = torus_distance(jnp.array((state_tp1.x, state_tp1.y)), self.fixed_point, 1.0)
         reward = jnp.exp(-distance / self.reward_scale)
 
-        done = jnp.asarray(state_tp1.time >= self.max_steps_in_ep)
-
-        return reward, done
+        return reward, jnp.array(False)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control)

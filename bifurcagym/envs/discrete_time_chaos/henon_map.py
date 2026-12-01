@@ -97,9 +97,7 @@ class HenonMapCSCA(base_env.BaseEnvironment):
 
         boundary_done = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y))) > 1e3
 
-        done = jnp.logical_or(boundary_done, state_tp1.time >= self.max_steps_in_ep)
-
-        return reward, done
+        return reward, boundary_done
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control)

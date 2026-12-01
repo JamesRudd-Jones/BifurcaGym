@@ -183,9 +183,7 @@ class NPendulumCSDA(base_env.BaseEnvironment):
         action_vec = self.action_convert(input_action_t, params)
         cost_action = 0.001 * jnp.sum(action_vec ** 2)
 
-        done = jnp.asarray(state_tp1.time >= self.max_steps_in_ep)
-
-        return -(cost_angles + cost_vel + cost_action), done
+        return -(cost_angles + cost_vel + cost_action), jnp.array(False)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Array:
         return self.action_array[action.squeeze()] * params.max_torque

@@ -144,7 +144,7 @@ class KolmogorovFlowCSCA(base_env.BaseEnvironment):
         action = self.action_convert(input_action_t, params)
         reward = self.hg_env._reward(action, state_tp1.trajectory, self.hg_params)
 
-        done = (state_tp1.time >= params.max_steps_in_ep) | jnp.any(jnp.isnan(state_tp1.omega_hat))
+        done = jnp.any(jnp.isnan(state_tp1.omega_hat))
 
         return reward, done
 
@@ -309,7 +309,7 @@ class ChannelFlowCSCA(base_env.BaseEnvironment):
                                  ) -> Tuple[chex.Array, chex.Array]:
         reward = -self.channel.wss_compute(4, state_tp1.U, z=self.hg_env.equation.z)
 
-        done = (state_tp1.time >= params.max_steps_in_ep) | jnp.any(jnp.isnan(state_tp1.U))
+        done = jnp.any(jnp.isnan(state_tp1.U))
 
         return reward, done
 

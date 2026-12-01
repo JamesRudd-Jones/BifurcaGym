@@ -279,7 +279,7 @@ class FluidicPinballCSCA(base_env.BaseEnvironment):
         reward = jnp.exp(-jnp.maximum(cost, 0.0) / self.reward_scale)
         reward = jnp.where(jnp.isnan(reward), 0.0, reward)
 
-        done = (state_tp1.time >= params.max_steps_in_ep) | jnp.any(jnp.isnan(state_tp1.f)) | (jnp.max(jnp.abs(u)) > 0.5)
+        done = jnp.any(jnp.isnan(state_tp1.f)) | (jnp.max(jnp.abs(u)) > 0.5)
 
         return reward, done
 

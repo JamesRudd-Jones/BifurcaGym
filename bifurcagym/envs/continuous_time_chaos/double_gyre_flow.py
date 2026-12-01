@@ -139,7 +139,7 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
                                  ) -> Tuple[chex.Array, chex.Array]:
         if self.lipschitz_reward:
             dist_tp1 = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y)) - self.goal_state)
-            return -dist_tp1, state_tp1.time >= self.max_steps_in_ep
+            return -dist_tp1, jnp.array(False)
 
         dist_to_target = jnp.linalg.norm(jnp.array((state_t.x, state_t.y)) - self.goal_state)
         done = dist_to_target < 0.1
@@ -149,9 +149,7 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
 
         reward += jax.lax.select(done, 10.0, 0.0)
 
-        fin_done = jnp.logical_or(done, state_tp1.time >= self.max_steps_in_ep)
-
-        return reward, fin_done
+        return reward, done
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_speed, params.max_speed)

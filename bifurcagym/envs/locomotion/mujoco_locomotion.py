@@ -184,9 +184,7 @@ class HopperCSCA(base_env.BaseEnvironment):
                   + params.healthy_reward * healthy
                   - params.ctrl_cost_weight * jnp.sum(action_t ** 2))
 
-        done = ((state_tp1.time >= params.max_steps_in_ep)
-                | (params.terminate_when_unhealthy & ~healthy)
-                | jnp.any(jnp.isnan(state_tp1.qpos)))
+        done = (params.terminate_when_unhealthy & ~healthy) | jnp.any(jnp.isnan(state_tp1.qpos))
 
         return reward, done
 

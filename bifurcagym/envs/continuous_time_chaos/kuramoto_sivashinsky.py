@@ -133,9 +133,7 @@ class KuramotoSivashinskyCSCA(base_env.BaseEnvironment):
                                  ) -> Tuple[chex.Array, chex.Array]:
         reward = -jnp.linalg.norm(state_tp1.u - self.U_bf)
 
-        done = jnp.asarray(state_tp1.time >= self.max_steps_in_ep)
-
-        return reward, done
+        return reward, jnp.array(False)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control)

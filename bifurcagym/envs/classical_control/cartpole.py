@@ -162,9 +162,7 @@ class CartPoleCSDA(base_env.BaseEnvironment):
 
         done = jnp.logical_or(done1, done2)
 
-        fin_done = jnp.logical_or(done, state_tp1.time >= self.max_steps_in_ep)
-
-        return reward, fin_done
+        return reward, done
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return self.action_array[action.squeeze()] * params.force_mag / 4

@@ -46,6 +46,10 @@ class AutoResetWrapper(object):
         state = jax.tree.map(lambda x, y: jax.lax.select(done, x, y), state_re, state_st)
         obs = jax.lax.select(done, obs_re, obs_st)
         delta_obs = jax.lax.select(done, jnp.zeros_like(delta_obs_st), delta_obs_st)
+        # the true next step on every step, before any reset replaces it, to bootstrap through truncation and train
+        # models on, off a done these equal obs and delta_obs
+        info = {**info, "real_next_obs": obs_st, "real_delta_obs": delta_obs_st}
+        
         return obs, delta_obs, state, reward, done, info
 
     def __getattr__(self, attr):

@@ -118,11 +118,9 @@ class ChuaCSCA(base_env.BaseEnvironment):
         err = state_tp1.x - self.fixed_point
         reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
 
-        time_done = state_tp1.time >= self.max_steps_in_ep
         boundary_done = jnp.linalg.norm(state_tp1.x) > 1e3
-        done = jnp.logical_or(boundary_done, time_done)
 
-        return reward, done
+        return reward, boundary_done
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()

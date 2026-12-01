@@ -212,10 +212,8 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         reward = jnp.exp(-0.5 * squared_distance / squared_sigma)
 
         out_of_bounds = jnp.logical_or(state_tp1.x < -params.x_threshold, state_tp1.x > params.x_threshold)
-        time_limit = state_tp1.time >= self.max_steps_in_ep
-        fin_done = jnp.logical_or(out_of_bounds, time_limit)
 
-        return reward, fin_done
+        return reward, out_of_bounds
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return self.action_array[action.squeeze()] * params.force_mag / 4

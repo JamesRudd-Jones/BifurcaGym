@@ -431,6 +431,24 @@ def test_autoreset_matches_manual_reset(env_name, cont_state, cont_action, norma
 
 
 @pytest.mark.parametrize("env_name, cont_state, cont_action, normalised", env_combinations("normalised"))
+def test_autoreset_keeps_real_next_obs(env_name, cont_state, cont_action, normalised):
+    """On the step that ends an episode, info holds the real next obs and delta, not the reset ones"""
+    base, params = make_or_skip(env_name, cont_state, cont_action, normalised=normalised)
+    env = AutoResetWrapper(base)
+    _, state = base.reset(params, jrandom.key(0))
+    state = state.replace(time=base.max_steps(params) - 1)
+    action = base.action_space(params).sample(jrandom.key(1))
+
+    nobs, delta_obs, _, _, done, _ = base.step(action, state, params, jrandom.key(2))
+    _, _, _, _, w_done, info = env.step(action, state, params, jrandom.key(2))
+
+    assert bool(done) and bool(w_done)
+    assert_bitwise(info["real_next_obs"], nobs, "real_next_obs")
+    assert_bitwise(info["real_delta_obs"], delta_obs, "real_delta_obs")
+    assert bool(info["terminated"]) != bool(info["truncated"])
+
+
+@pytest.mark.parametrize("env_name, cont_state, cont_action, normalised", env_combinations("normalised"))
 def test_autoreset_boundary(env_name, cont_state, cont_action, normalised):
     wrapped_env, w_env_params = make_or_skip(env_name, cont_state, cont_action, normalised=normalised, autoreset=True)
 

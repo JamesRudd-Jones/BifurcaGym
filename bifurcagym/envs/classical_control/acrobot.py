@@ -152,9 +152,7 @@ class AcrobotCSDA(base_env.BaseEnvironment):
         done_angle = -jnp.cos(state_tp1.joint_angle_1) - jnp.cos(state_tp1.joint_angle_2 + state_tp1.joint_angle_1) > 1.0
         reward = -1.0 * (1 - done_angle)
 
-        time_done = jnp.array(state_tp1.time >= self.max_steps_in_ep)
-
-        return reward, time_done
+        return reward, jnp.array(False)
 
     def action_convert(self, action: chex.Numeric, params:EnvParams) -> chex.Numeric:
         return self.action_array[action.squeeze()] * params.max_torque

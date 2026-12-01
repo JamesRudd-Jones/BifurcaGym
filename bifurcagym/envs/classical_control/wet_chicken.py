@@ -116,8 +116,7 @@ class WetChickenCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        done = state_tp1.time >= self.max_steps_in_ep
-        return -(self.length - state_tp1.y), done
+        return -(self.length - state_tp1.y), jnp.array(False)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_action, params.max_action)

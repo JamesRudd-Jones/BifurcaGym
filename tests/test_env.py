@@ -46,6 +46,26 @@ class TestEnv:
                 if done:
                     break
 
+    def test_terminated_and_truncated(self, env_name, cont_state, cont_action):
+        """done = terminated | truncated, never both, and truncation is exactly the time limit"""
+        env, env_params = make_or_skip(env_name, cont_state, cont_action)
+        _, state = env.reset(env_params, self.key)
+        # jump to the step before the time limit, so the next step must end the episode
+        state = state.replace(time=env.max_steps(env_params) - 1)
+        action = env.action_space(env_params).sample(self.key)
+
+        _, _, nstate, _, done, info = env.step(action, state, env_params, self.key)
+
+        assert bool(done)
+        assert bool(info["terminated"]) != bool(info["truncated"])
+        chex.assert_trees_all_equal(done, jnp.logical_or(info["terminated"], info["truncated"]))
+        chex.assert_shape((info["terminated"], info["truncated"]), ())
+
+        _, state = env.reset(env_params, self.key)
+        _, _, _, _, done, info = env.step(action, state, env_params, self.key)
+        assert not bool(info["truncated"]), "truncated on the first step"
+        chex.assert_trees_all_equal(done, info["terminated"])
+
     def test_reset_deterministic(self, env_name, cont_state, cont_action):
         """Same key gives the same reset"""
         env, env_params = make_or_skip(env_name, cont_state, cont_action)
@@ -66,11 +86,12 @@ class TestEnv:
             key, _key = jrandom.split(key)
             action = env.action_space(env_params).sample(_key)
             key, _key = jrandom.split(key)
-            _, _, nstate, reward, done, _ = env.step(action, state, env_params, _key)
+            _, _, nstate, reward, done, info = env.step(action, state, env_params, _key)
 
-            fn_reward, fn_done = env.reward_and_done_function(action, state, nstate, env_params, _key)
+            # the reward function gives termination only, step adds the time limit on top
+            fn_reward, fn_terminated = env.reward_and_done_function(action, state, nstate, env_params, _key)
             chex.assert_trees_all_close(fn_reward, reward, atol=self.error)
-            chex.assert_trees_all_equal(fn_done, done)
+            chex.assert_trees_all_equal(jnp.asarray(fn_terminated, dtype=bool), info["terminated"])
 
             state = nstate
             if done:

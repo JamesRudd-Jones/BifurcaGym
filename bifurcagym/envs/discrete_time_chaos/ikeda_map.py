@@ -110,13 +110,9 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
         err = jnp.array((state_tp1.x, state_tp1.y)) - self.fixed_point
         reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
 
-        time_done = state_tp1.time >= self.max_steps_in_ep
-
         diverged = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y))) > 1e4
 
-        done = jnp.logical_or(time_done, diverged)
-
-        return reward, done
+        return reward, diverged
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()

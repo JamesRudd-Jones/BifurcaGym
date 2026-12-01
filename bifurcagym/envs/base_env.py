@@ -54,7 +54,12 @@ class BaseEnvironment(abc.ABC):
              params: EnvParams,
              key: chex.PRNGKey,
              ) -> Tuple[chex.Array, chex.Array, EnvState, chex.Array, chex.Array, Dict[Any, Any]]:
-        obs, delta_obs, state, reward, done, info = self.step_env(action, state, params, key)
+        obs, delta_obs, state, reward, terminated, info = self.step_env(action, state, params, key)
+        terminated = jnp.asarray(terminated, dtype=bool)
+        truncated = jnp.logical_and(self.time_limit_reached(state, params), jnp.logical_not(terminated))
+        done = jnp.logical_or(terminated, truncated)
+        info = {**info, "terminated": terminated, "truncated": truncated}
+
         return obs, delta_obs, state, reward, done, info
 
     @partial(jax.jit, static_argnums=(0,))
@@ -92,6 +97,12 @@ class BaseEnvironment(abc.ABC):
 
         return jnp.where(periodic, wrapped, obs)
 
+    def max_steps(self, params: EnvParams) -> int:
+        return params.max_steps_in_ep if hasattr(params, "max_steps_in_ep") else self.max_steps_in_ep
+
+    def time_limit_reached(self, state: EnvState, params: EnvParams) -> chex.Array:
+        return jnp.asarray(state.time >= self.max_steps(params), dtype=bool)
+
     def step_env(self,
                  input_action: chex.Numeric,
                  state: EnvState,
@@ -110,6 +121,10 @@ class BaseEnvironment(abc.ABC):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  )-> Tuple[chex.Array, chex.Array]:
+        """
+        Returns (reward, terminated), termination only, never the time limit, which step adds. So it also suits
+        model-based planning, where imagined rollouts should not end because the real episode would
+        """
         # TODO potential issues are any keyed random process added to the action as this may not travel to rewards correctly
         raise NotImplementedError
 

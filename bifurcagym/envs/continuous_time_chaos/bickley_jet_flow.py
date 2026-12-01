@@ -154,10 +154,6 @@ class BickleyJetFlowCSCA(base_env.BaseEnvironment):
 
         done = dist_to_target < 0.2
 
-        time_up = state_tp1.time >= self.max_steps_in_ep
-
-        done = jnp.logical_or(done, time_up)
-
         reward = jnp.array(-0.01)  # Time penalty
         # TODO a goal based reward or some distance metric?
 
