@@ -51,7 +51,7 @@ class RosslerCSCA(base_env.BaseEnvironment):
     Control u perturbs c: c_eff = c + u (clipped).
     """
 
-    def __init__(self, solver=utils.rk4_step, **env_kwargs):
+    def __init__(self, random_start: bool = True, solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
 
@@ -66,7 +66,7 @@ class RosslerCSCA(base_env.BaseEnvironment):
         self.requires_float64: bool = True
 
         self.start_point: chex.Array = jnp.array([0.1, 0.0, 0.0], dtype=jnp.float64)
-        self.random_start: bool = False
+        self.random_start: bool = random_start
         self.random_start_low: chex.Array = jnp.array([-5.0, -5.0, 0.0], dtype=jnp.float64)
         self.random_start_high: chex.Array = jnp.array([5.0, 5.0, 10.0], dtype=jnp.float64)
         self.reward_scale: float = 6.0  # mean distance of the uncontrolled attractor from the fixed point

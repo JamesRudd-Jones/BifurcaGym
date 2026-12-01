@@ -33,7 +33,7 @@ class Lorenz63CSCA(base_env.BaseEnvironment):
     Control u perturbs rho: rho_eff = rho + u (clipped).
     """
 
-    def __init__(self, random_start: bool = False, solver=utils.rk4_step, **env_kwargs):
+    def __init__(self, random_start: bool = True, solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
 
