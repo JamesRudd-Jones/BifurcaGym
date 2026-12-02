@@ -176,14 +176,17 @@ class NPendulumCSDA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        # Error of each link's absolute angle from upright (pi)
+        target = self.target_obs(params)
         angle_abs_tp1 = jnp.cumsum(state_tp1.theta)
-        cost_angles = jnp.sum(self._angle_normalise(angle_abs_tp1 - jnp.pi) ** 2)
-        cost_vel = 0.1 * jnp.sum(state_tp1.theta_dot ** 2)
+        cost_angles = jnp.sum(self._angle_normalise(angle_abs_tp1 - jnp.cumsum(target[:self.n_links])) ** 2)
+        cost_vel = 0.1 * jnp.sum((state_tp1.theta_dot - target[self.n_links:]) ** 2)
         action_vec = self.action_convert(input_action_t, params)
         cost_action = 0.001 * jnp.sum(action_vec ** 2)
 
         return -(cost_angles + cost_vel + cost_action), jnp.array(False)
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.zeros(2 * self.n_links).at[0].set(jnp.pi)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Array:
         return self.action_array[action.squeeze()] * params.max_torque

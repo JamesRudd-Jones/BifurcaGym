@@ -154,6 +154,10 @@ class AcrobotCSDA(base_env.BaseEnvironment):
 
         return reward, jnp.array(False)
 
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        # both links upright and at rest, (cos, sin) of joint 1 at pi and joint 2 at 0
+        return jnp.array((-1.0, 0.0, 1.0, 0.0, 0.0, 0.0))
+
     def action_convert(self, action: chex.Numeric, params:EnvParams) -> chex.Numeric:
         return self.action_array[action.squeeze()] * params.max_torque
 

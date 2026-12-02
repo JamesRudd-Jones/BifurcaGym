@@ -102,9 +102,15 @@ class SkewProductCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        reward = jnp.exp(-jnp.abs(state_tp1.x) / self.reward_scale)
+        reward = jnp.exp(-jnp.abs(state_tp1.x - self.target_obs(params)[0]) / self.reward_scale)
 
         return reward, jnp.array(False)
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        if self.observe_driver:
+            return jnp.array((0.0, jnp.nan))  # the driver w is not controlled
+
+        return jnp.array((0.0,))
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()

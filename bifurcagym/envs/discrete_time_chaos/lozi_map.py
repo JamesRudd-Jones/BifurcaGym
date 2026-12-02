@@ -95,12 +95,15 @@ class LoziMapCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        err = jnp.array((state_tp1.x, state_tp1.y)) - params.fixed_point
+        err = jnp.array((state_tp1.x, state_tp1.y)) - self.target_obs(params)
         reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
 
         boundary_done = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y))) > 1e3
 
         return reward, boundary_done
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return params.fixed_point
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control)

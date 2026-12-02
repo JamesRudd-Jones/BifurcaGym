@@ -20,7 +20,7 @@ class EnvParams:
     beta: float = 8.0 / 3.0
 
     max_control: chex.Array = struct.field(default_factory=lambda: jnp.array((2.0, 5.0, 0.5)))  # 2.0  # 5.0  # rho perturbation bound
-    maximum_max_control: chex.Array = struct.field(False, default=2.0)  # maximum to ensure correct scaling
+    maximum_max_control: chex.Array = struct.field(False, default=2.0)
 
 
 class Lorenz63CSCA(base_env.BaseEnvironment):
@@ -51,7 +51,6 @@ class Lorenz63CSCA(base_env.BaseEnvironment):
         self.random_start: bool = random_start
         self.random_start_low: chex.Array = jnp.array([-10.0, -10.0, 0.0], dtype=jnp.float64)
         self.random_start_high: chex.Array = jnp.array([10.0, 10.0, 30.0], dtype=jnp.float64)
-        self.fixed_point: chex.Array = jnp.array([0.0, 0.0, 0.0], dtype=jnp.float64)
         self.reward_scale: float = 25.0  # mean distance of the uncontrolled attractor from the fixed point
 
     @property
@@ -105,12 +104,15 @@ class Lorenz63CSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        err = state_tp1.x - self.fixed_point
+        err = state_tp1.x - self.target_obs(params)
         reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
 
         boundary_done = jnp.linalg.norm(state_tp1.x) > 1e3
 
         return reward, boundary_done
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.zeros(3, dtype=jnp.float64)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()
@@ -144,7 +146,7 @@ class Lorenz63CSCA(base_env.BaseEnvironment):
         ax.set_ylabel("Y")
         ax.set_zlabel("Z")
 
-        fixed_pt = np.asarray(self.fixed_point)
+        fixed_pt = np.asarray(self.target_obs(params))
         ax.plot([fixed_pt[0]], [fixed_pt[1]], [fixed_pt[2]], 'kx', markersize=8, label="Fixed Point")
 
         line, = ax.plot([], [], [], color='blue', linestyle='-', lw=1.0, alpha=0.8)

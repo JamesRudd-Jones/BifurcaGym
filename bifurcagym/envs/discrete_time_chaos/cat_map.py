@@ -44,7 +44,6 @@ class CatMapCSCA(base_env.BaseEnvironment):
 
         self.periodic_dim: chex.Array = jnp.ones(2)
 
-        self.fixed_point: chex.Array = jnp.zeros(2)
         self.reward_scale: float = 0.38  # mean torus distance of the uncontrolled (uniformly spread) orbit from (0, 0)
 
     @property
@@ -85,10 +84,13 @@ class CatMapCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        distance = torus_distance(jnp.array((state_tp1.x, state_tp1.y)), self.fixed_point, 1.0)
+        distance = torus_distance(jnp.array((state_tp1.x, state_tp1.y)), self.target_obs(params), 1.0)
         reward = jnp.exp(-distance / self.reward_scale)
 
         return reward, jnp.array(False)
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.zeros(2, dtype=jnp.float64)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control)

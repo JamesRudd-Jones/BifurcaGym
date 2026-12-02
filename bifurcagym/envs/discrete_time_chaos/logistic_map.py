@@ -95,9 +95,12 @@ class LogisticMapCSCA(base_env.BaseEnvironment):
         As per the paper titled: Optimal chaos control through reinforcement learning
         "https://pubs.aip.org/aip/cha/article/9/3/775/136623/Optimal-chaos-control-through-reinforcement"
         """
-        reward = -jnp.abs(state_tp1.x - params.fixed_point) ** 2
+        reward = -jnp.abs(state_tp1.x - LogisticMapCSCA.target_obs(self, params)[0]) ** 2
 
         return reward, jnp.array(False)
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.array((params.fixed_point,))
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()
@@ -191,6 +194,9 @@ class LogisticMapDSDA(LogisticMapCSDA):
 
     def get_obs(self, state: EnvState, key: chex.PRNGKey = None) -> chex.Array:
         return jnp.array((self._projection(state.x),))
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.array((self._projection(params.fixed_point),))
 
     def observation_space(self, params: EnvParams) -> spaces.Discrete:
         return spaces.Discrete(self.discretisation)

@@ -123,7 +123,9 @@ class ABCFlowCSCA(base_env.BaseEnvironment):
         if self.random_start:
             low = jnp.array((self.x_bounds[0], self.y_bounds[0], self.z_bounds[0]))
             high = jnp.array((self.x_bounds[1], self.y_bounds[1], self.z_bounds[1]))
-            start = base_env.uniform_away_from_goal(key, low, high, self._torus_dist_to_goal, self.start_exclusion)
+            start = base_env.uniform_away_from_goal(key, low, high,
+                                                    lambda point: self._torus_dist_to_goal(point, params),
+                                                    self.start_exclusion)
             state = EnvState(x=start[0], y=start[1], z=start[2], time=0)
             return self.get_obs(state), state
 
@@ -143,13 +145,12 @@ class ABCFlowCSCA(base_env.BaseEnvironment):
         Returns values in [-L/2, L/2].
         """
         d = a - b
+
         return (d + 0.5 * self.L) % self.L - 0.5 * self.L
 
-    def _torus_dist_to_goal(self, point: chex.Array) -> chex.Array:
-        """
-        Shortest distance on the torus from point (x, y, z) to the goal, which is 1-Lipschitz in point.
-        """
-        delta = self._torus_delta(point, self.goal_state)
+    def _torus_dist_to_goal(self, point: chex.Array, params: EnvParams) -> chex.Array:
+        delta = self._torus_delta(point, self.target_obs(params))
+
         return jnp.sqrt(jnp.sum(delta * delta))
 
     def reward_and_done_function(self,
@@ -159,21 +160,20 @@ class ABCFlowCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        if self.lipschitz_reward:
-            dist_tp1 = self._torus_dist_to_goal(jnp.array((state_tp1.x, state_tp1.y, state_tp1.z)))
-            return -dist_tp1, jnp.array(False)
-        # Distance to target on torus with periodic BCs
-        dx = self._torus_delta(state_t.x, self.goal_state[0])
-        dy = self._torus_delta(state_t.y, self.goal_state[1])
-        dz = self._torus_delta(state_t.z, self.goal_state[2])
-        dist_to_target = jnp.sqrt(dx * dx + dy * dy + dz * dz)
+        dist_tp1 = self._torus_dist_to_goal(jnp.array((state_tp1.x, state_tp1.y, state_tp1.z)), params)
 
-        reached = dist_to_target < self.goal_radius
+        if self.lipschitz_reward:
+            return -dist_tp1, jnp.array(False)
+
+        reached = dist_tp1 < self.goal_radius
 
         reward = jnp.array(-0.01)  # time penalty
         reward += jax.lax.select(reached, 10.0, 0.0)
 
         return reward, reached
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return self.goal_state
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_speed, params.max_speed)

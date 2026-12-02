@@ -21,6 +21,15 @@ class EnvParams:
     max_control: chex.Array = struct.field(default_factory=lambda: jnp.array((0.015, 0.002)))
     maximum_max_control: Tuple[float, float] = struct.field(False, default=(0.015, 0.002))
 
+    @property
+    def fixed_point(self) -> chex.Array:
+        """
+        x = 1 - a x^2 + b x gives a x^2 + (1 - b) x - 1 = 0, the positive root lies on the attractor, y = b x
+        """
+        x = (-(1.0 - self.init_b) + jnp.sqrt((1.0 - self.init_b) ** 2 + 4.0 * self.init_a)) / (2.0 * self.init_a)
+
+        return jnp.array((x, self.init_b * x))
+
 
 class HenonMapCSCA(base_env.BaseEnvironment):
 
@@ -42,7 +51,6 @@ class HenonMapCSCA(base_env.BaseEnvironment):
         self.random_start: bool = True
         self.random_start_range_lower: chex.Array = jnp.array((-1.0, -0.3))
         self.random_start_range_upper: chex.Array = jnp.array((1.0, 0.3))
-        self.fixed_point: chex.Array = jnp.array((0.631354477, 0.189406343), dtype=jnp.float64)
         self.reward_scale: float = 0.7  # mean distance of the uncontrolled attractor from the fixed point
 
     @property
@@ -92,12 +100,15 @@ class HenonMapCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        err = jnp.array((state_tp1.x, state_tp1.y)) - self.fixed_point
+        err = jnp.array((state_tp1.x, state_tp1.y)) - HenonMapCSCA.target_obs(self, params)
         reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
 
         boundary_done = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y))) > 1e3
 
         return reward, boundary_done
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return params.fixed_point
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control)
@@ -127,7 +138,7 @@ class HenonMapCSCA(base_env.BaseEnvironment):
         ax.set_ylabel("Y")
         ax.grid(True, linestyle='--', alpha=0.6)
 
-        fixed_pt = np.asarray(self.fixed_point)
+        fixed_pt = np.asarray(params.fixed_point)
         ax.plot(fixed_pt[0], fixed_pt[1], 'kx', markersize=10, label="Fixed Point", zorder=3)
 
         line, = ax.plot([], [], color='blue', linestyle='-', lw=1.0, alpha=0.5, zorder=1)
@@ -193,6 +204,9 @@ class HenonMapDSDA(HenonMapCSDA):
 
     def get_obs(self, state: EnvState, key: chex.PRNGKey = None) -> chex.Array:
         return jnp.array((self._projection(state.x), self._projection(state.y)))
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.array((self._projection(params.fixed_point[0]), self._projection(params.fixed_point[1])))
 
     def observation_space(self, params: EnvParams) -> spaces.Discrete:
         return spaces.Discrete(self.discretisation)

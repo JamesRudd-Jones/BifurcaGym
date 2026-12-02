@@ -22,7 +22,7 @@ class EnvState(base_env.EnvState):
 @struct.dataclass
 class EnvParams:
     max_control: float = 0.1
-    maximum_max_control: float = struct.field(False, default=0.1)  # maximum to ensure correct scaling
+    maximum_max_control: float = struct.field(False, default=0.1)
 
 
 class KuramotoSivashinskyCSCA(base_env.BaseEnvironment):
@@ -134,6 +134,9 @@ class KuramotoSivashinskyCSCA(base_env.BaseEnvironment):
         reward = -jnp.linalg.norm(state_tp1.u - self.U_bf)
 
         return reward, jnp.array(False)
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return self.get_obs(EnvState(u=self.U_bf, time=0))
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control)

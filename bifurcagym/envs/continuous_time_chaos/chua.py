@@ -56,7 +56,6 @@ class ChuaCSCA(base_env.BaseEnvironment):
         self.random_start: bool = True
         self.random_start_low: chex.Array = jnp.array([-1.0, -0.1, -1.0], dtype=jnp.float64)
         self.random_start_high: chex.Array = jnp.array([1.0, 0.1, 1.0], dtype=jnp.float64)
-        self.fixed_point: chex.Array = jnp.array([0.0, 0.0, 0.0], dtype=jnp.float64)
         self.reward_scale: float = 2.0  # mean distance of the uncontrolled attractor from the fixed point
 
     @property
@@ -115,12 +114,15 @@ class ChuaCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        err = state_tp1.x - self.fixed_point
+        err = state_tp1.x - self.target_obs(params)
         reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
 
         boundary_done = jnp.linalg.norm(state_tp1.x) > 1e3
 
         return reward, boundary_done
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.zeros(3, dtype=jnp.float64)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()
@@ -154,7 +156,7 @@ class ChuaCSCA(base_env.BaseEnvironment):
         ax.set_ylabel("Y")
         ax.set_zlabel("Z")
 
-        fixed_pt = np.asarray(self.fixed_point)
+        fixed_pt = np.asarray(self.target_obs(params))
         ax.plot([fixed_pt[0]], [fixed_pt[1]], [fixed_pt[2]], 'kx', markersize=8, label="Fixed Point")
 
         line, = ax.plot([], [], [], color='blue', linestyle='-', lw=1.5, alpha=0.7)

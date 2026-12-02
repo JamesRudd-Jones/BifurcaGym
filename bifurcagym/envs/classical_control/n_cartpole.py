@@ -198,7 +198,10 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        goal = jnp.array([0.0, self.length_total(params)])
+        target = self.target_obs(params)
+        target_abs_angles = jnp.cumsum(target[2:2 + self.num_poles])
+        goal = jnp.array([target[0] + jnp.sum(params.lengths * jnp.sin(target_abs_angles)),
+                          jnp.sum(params.lengths * jnp.cos(target_abs_angles))])
 
         abs_angles = jnp.cumsum(state_tp1.thetas)
         tip_x = state_tp1.x + jnp.sum(params.lengths * jnp.sin(abs_angles))
@@ -214,6 +217,9 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         out_of_bounds = jnp.logical_or(state_tp1.x < -params.x_threshold, state_tp1.x > params.x_threshold)
 
         return reward, out_of_bounds
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.zeros(2 + 2 * self.num_poles)  # centred with all poles upright at rest
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return self.action_array[action.squeeze()] * params.force_mag / 4

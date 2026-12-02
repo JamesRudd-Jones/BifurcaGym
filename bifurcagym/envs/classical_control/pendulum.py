@@ -90,9 +90,15 @@ class PendulumCSDA(base_env.BaseEnvironment):
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
         action_t = self.action_convert(input_action_t, params)
-        costs = self._angle_normalise(state_tp1.theta) ** 2 + 0.1 * state_tp1.theta_dot ** 2 + 0.001 * (action_t ** 2)
+        target = self.target_obs(params)
+        costs = (self._angle_normalise(state_tp1.theta - target[0]) ** 2
+                 + 0.1 * (state_tp1.theta_dot - target[1]) ** 2
+                 + 0.001 * (action_t ** 2))
 
         return -costs, jnp.array(False)
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.zeros(2)  # upright at rest
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return self.action_array[action.squeeze()] * params.max_torque

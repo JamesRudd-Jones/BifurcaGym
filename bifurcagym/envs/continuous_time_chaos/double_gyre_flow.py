@@ -21,15 +21,15 @@ class EnvParams:
     omega: float = 2.0 * jnp.pi / 10.0  # Frequency
 
     max_speed: float = 0.05  # slower than peak flow approx 0.3
-    maximum_max_speed: float = struct.field(False, default=0.05)  # maximum to ensure correct scaling
+    maximum_max_speed: float = struct.field(False, default=0.05)
 
 
 class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
     """
-    A swimmer in the time periodic double gyre (Shadden, Lekien and Marsden 2005) on [0, 2] x [0, n_gyre_rows].
+    A swimmer in the time periodic double gyre on [0, 2] x [0, n_gyre_rows]
 
     The stream function's sin(pi y) factor makes each unit of height another row of two counter-rotating gyres, so
-    n_gyre_rows = 1 is the classic double gyre, 2 the quadruple gyre (previously QuadrupleGyreFlow-v0) and 3 six gyres.
+    n_gyre_rows = 1 is the classic double gyre, 2 the quadruple gyre and 3 six gyres.
     Gyre counts are even because the oscillating boundary f(x, t) only fits the [0, 2] window: tiling it in x gives
     mismatched slopes at the seams, and so a discontinuous v, whenever epsilon is not 0.
     """
@@ -38,8 +38,6 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
                  solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
-        if not isinstance(n_gyre_rows, int) or n_gyre_rows < 1:
-            raise ValueError(f"n_gyre_rows must be a positive integer, got {n_gyre_rows!r}")
 
         self.n_gyre_rows: int = n_gyre_rows
         self.lipschitz_reward: bool = lipschitz_reward
@@ -63,7 +61,7 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
 
         self.x_bounds: chex.Array = jnp.array((0.0, 2.0))
         self.y_bounds: chex.Array = jnp.array((0.0, float(n_gyre_rows)))
-        self.goal_state: chex.Array = jnp.array((1.8, n_gyre_rows - 0.2))  # top right gyre, as in both original envs
+        self.goal_state: chex.Array = jnp.array((1.8, n_gyre_rows - 0.2))  # top right gyre
 
     @property
     def default_params(self) -> EnvParams:
@@ -122,7 +120,8 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
         if self.random_start:
             low = jnp.array((self.x_bounds[0], self.y_bounds[0]))
             high = jnp.array((self.x_bounds[1], self.y_bounds[1]))
-            start = base_env.uniform_away_from_goal(key, low, high, lambda s: jnp.linalg.norm(s - self.goal_state),
+            start = base_env.uniform_away_from_goal(key, low, high,
+                                                    lambda s: jnp.linalg.norm(s - self.target_obs(params)[:2]),
                                                     self.start_exclusion)
             state = EnvState(x=start[0], y=start[1], time=0)
         else:
@@ -137,12 +136,12 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
+        dist_tp1 = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y)) - self.target_obs(params)[:2])
+
         if self.lipschitz_reward:
-            dist_tp1 = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y)) - self.goal_state)
             return -dist_tp1, jnp.array(False)
 
-        dist_to_target = jnp.linalg.norm(jnp.array((state_t.x, state_t.y)) - self.goal_state)
-        done = dist_to_target < 0.1
+        done = dist_tp1 < 0.1
 
         reward = jnp.array(-0.01)  # Time penalty
         # TODO a goal based reward or some distance metric?
@@ -150,6 +149,9 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
         reward += jax.lax.select(done, 10.0, 0.0)
 
         return reward, done
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.array((self.goal_state[0], self.goal_state[1], jnp.nan))
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_speed, params.max_speed)

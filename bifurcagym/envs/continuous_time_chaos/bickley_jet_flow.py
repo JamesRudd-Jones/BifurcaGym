@@ -24,7 +24,7 @@ class EnvParams:
     epsilon: chex.Array = struct.field(default_factory=lambda: jnp.array([0.0075, 0.15, 0.3]))
 
     max_speed: float = 0.1
-    maximum_max_speed: float = struct.field(False, default=0.1)  # maximum to ensure correct scaling
+    maximum_max_speed: float = struct.field(False, default=0.1)
 
     @property
     def c(self) -> chex.Array:
@@ -83,7 +83,7 @@ class BickleyJetFlowCSCA(base_env.BaseEnvironment):
         new_x = new_state_arr[0]
         new_y = new_state_arr[1]
 
-        new_x = new_x % self.x_len  # X is Periodic
+        new_x = new_x % self.x_len  # x is Periodic
         new_y = jnp.clip(new_y, self.y_bounds[0], self.y_bounds[1])
 
         new_state = EnvState(x=new_x, y=new_y, time=state.time+1)
@@ -146,9 +146,10 @@ class BickleyJetFlowCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        dx = jnp.abs(state_t.x - self.goal_state[0])
-        dx = jnp.minimum(dx, self.x_len - dx)  # Periodic distance
-        dy = state_t.y - self.goal_state[1]
+        target = self.target_obs(params)
+        dx = jnp.abs(state_tp1.x - target[0])
+        dx = jnp.minimum(dx, self.x_len - dx)
+        dy = state_tp1.y - target[1]
 
         dist_to_target = jnp.sqrt(dx ** 2 + dy ** 2)
 
@@ -161,6 +162,9 @@ class BickleyJetFlowCSCA(base_env.BaseEnvironment):
         reward += reward_adder
 
         return reward, done
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.array((self.goal_state[0], self.goal_state[1], jnp.nan))  # time is free
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_speed, params.max_speed)

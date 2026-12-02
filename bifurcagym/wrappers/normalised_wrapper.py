@@ -96,6 +96,11 @@ class NormalisedEnvCSDA(object):
     def get_state(self, obs: chex.Array, params: EnvParams) -> EnvState:
         return self._wrapped_normalised_env.get_state(self.unnormalise_obs(obs, params), params)
 
+    def target_obs(self, params: EnvParams) -> chex.Array | None:
+        target = self._wrapped_normalised_env.target_obs(params)
+
+        return None if target is None else self.normalise_obs(target, params)  # NaN free dims stay NaN
+
     def normalise_obs(self, obs: chex.Array, params: EnvParams) -> chex.Array:
         centre, half_range = _centre_and_half_range(self.unnorm_obs_space(params))
 

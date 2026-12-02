@@ -47,7 +47,6 @@ class StandardMapCSCA(base_env.BaseEnvironment):
 
         self.periodic_dim: chex.Array = jnp.ones(2)  # theta and p both live on [-pi, pi)
 
-        self.fixed_point: chex.Array = jnp.zeros(2)  # (theta, p), a saddle for K > 0
         self.start_box: float = 0.5
         self.reward_scale: float = 1.64
 
@@ -90,10 +89,13 @@ class StandardMapCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        distance = torus_distance(jnp.array((state_tp1.theta, state_tp1.p)), self.fixed_point, 2 * jnp.pi)
+        distance = torus_distance(jnp.array((state_tp1.theta, state_tp1.p)), self.target_obs(params), 2 * jnp.pi)
         reward = jnp.exp(-distance / self.reward_scale)
 
         return reward, jnp.array(False)
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.zeros(2, dtype=jnp.float64)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()

@@ -24,22 +24,20 @@ class EnvParams:
 
 
 def uniform_away_from_goal(key: chex.PRNGKey, low: chex.Array, high: chex.Array, dist_to_goal, exclusion: float):
-    """
-    Uniform sample over the box [low, high], resampled until dist_to_goal(sample) >= exclusion. Used for random starts.
-    """
     def sample(carry):
         key, _ = carry
         key, _key = jrandom.split(key)
+
         return key, jrandom.uniform(_key, low.shape, minval=low, maxval=high, dtype=low.dtype)
 
     _, start = jax.lax.while_loop(lambda carry: dist_to_goal(carry[1]) < exclusion, sample, sample((key, low)))
+
     return start
 
 
 class BaseEnvironment(abc.ABC):
 
     def __init__(self, **env_kwargs):
-        # envs pop the kwargs they support before calling this, so anything left is a typo or unsupported option
         if env_kwargs:
             raise TypeError(f"{type(self).__name__} got unsupported env kwargs: {sorted(env_kwargs)}")
 
@@ -122,8 +120,7 @@ class BaseEnvironment(abc.ABC):
                                  key: chex.PRNGKey = None,
                                  )-> Tuple[chex.Array, chex.Array]:
         """
-        Returns (reward, terminated), termination only, never the time limit, which step adds. So it also suits
-        model-based planning, where imagined rollouts should not end because the real episode would
+        Returns (reward, terminated); termination only, as any time limit truncation is added by step as info
         """
         # TODO potential issues are any keyed random process added to the action as this may not travel to rewards correctly
         raise NotImplementedError
@@ -133,6 +130,13 @@ class BaseEnvironment(abc.ABC):
 
     def get_state(self, obs: chex.Array, params: EnvParams) -> EnvState:
         raise NotImplementedError
+
+    def target_obs(self, params: EnvParams) -> chex.Array | None:
+        """
+        For known model algorithms this is an obsercation/state that the task wants to reach or stabilise
+        NaN in dims signifies there is no task for that dimension
+        """
+        return None
 
     def discount(self, done: chex.Array) -> chex.Array:
         return jax.lax.select(done, 0.0, 1.0)

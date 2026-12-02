@@ -141,7 +141,8 @@ class CartPoleCSDA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        goal = jnp.array([0.0, params.length])
+        target = self.target_obs(params)
+        goal = jnp.array([target[0] + params.length * jnp.sin(target[2]), params.length * jnp.cos(target[2])])
         pole_x = params.length * jnp.sin(state_tp1.theta)
         pole_y = params.length * jnp.cos(state_tp1.theta)
         position = jnp.array([state_tp1.x + pole_x, pole_y])
@@ -163,6 +164,9 @@ class CartPoleCSDA(base_env.BaseEnvironment):
         done = jnp.logical_or(done1, done2)
 
         return reward, done
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.zeros(4)  # centred upright at rest
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return self.action_array[action.squeeze()] * params.force_mag / 4

@@ -21,9 +21,26 @@ class EnvParams:
     p: float = 6.0
 
     max_control: float = 0.1  # perturbation to u_param
-    maximum_max_control: float = struct.field(False, default=0.1)  # maximum to ensure correct scaling
+    maximum_max_control: float = struct.field(False, default=0.1)
     u_min: float = 0.0
-    u_max: float = 0.99  # keep in typical stable range
+    u_max: float = 0.99
+
+    @property
+    def fixed_point(self) -> chex.Array:
+        return newton_fixed_point(self.u_param, self.k, self.p)
+
+
+def newton_fixed_point(u: float, k: float, p: float, n_steps: int = 30) -> chex.Array:
+    def residual(z):
+        tau = k - p / (1.0 + z[0] ** 2 + z[1] ** 2)
+
+        return jnp.array((1.0 + u * (z[0] * jnp.cos(tau) - z[1] * jnp.sin(tau)),
+                          u * (z[0] * jnp.sin(tau) + z[1] * jnp.cos(tau)))) - z
+
+    def newton_step(_, z):
+        return z - jnp.linalg.solve(jax.jacfwd(residual)(z), residual(z))
+
+    return jax.lax.fori_loop(0, n_steps, newton_step, jnp.array((0.532754622941, 0.246896772711), dtype=jnp.float64))
 
 
 class IkedaMapCSCA(base_env.BaseEnvironment):
@@ -50,7 +67,6 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
         self.random_start: bool = False
         self.random_start_low: chex.Array = jnp.array([-2.0, -2.0], dtype=jnp.float64)
         self.random_start_high: chex.Array = jnp.array([2.0, 2.0], dtype=jnp.float64)
-        self.fixed_point: chex.Array = jnp.array((0.532754622941, 0.246896772711), dtype=jnp.float64)
         self.reward_scale: float = 1.0  # mean distance of the uncontrolled attractor from the fixed point
 
     @property
@@ -107,12 +123,15 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        err = jnp.array((state_tp1.x, state_tp1.y)) - self.fixed_point
+        err = jnp.array((state_tp1.x, state_tp1.y)) - self.target_obs(params)
         reward = jnp.exp(-jnp.linalg.norm(err) / self.reward_scale)
 
         diverged = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y))) > 1e4
 
         return reward, diverged
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return params.fixed_point
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()
@@ -142,7 +161,7 @@ class IkedaMapCSCA(base_env.BaseEnvironment):
         ax.set_ylabel("Y")
         ax.grid(True, linestyle='--', alpha=0.6)
 
-        fixed_pt = np.asarray(self.fixed_point)
+        fixed_pt = np.asarray(params.fixed_point)
         ax.plot(fixed_pt[0], fixed_pt[1], 'kx', markersize=10, label="Fixed Point", zorder=3)
 
         line, = ax.plot([], [], color='blue', linestyle='-', lw=1.0, alpha=0.5, zorder=1)

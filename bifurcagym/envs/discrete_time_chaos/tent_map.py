@@ -18,7 +18,7 @@ class EnvParams:
     init_mu: float = 1.999
 
     max_control: float = 0.1
-    maximum_max_control: float = struct.field(False, default=0.1)  # maximum to ensure correct scaling
+    maximum_max_control: float = struct.field(False, default=0.1)
 
     @property
     def fixed_point(self) -> float:
@@ -90,9 +90,12 @@ class TentMapCSCA(base_env.BaseEnvironment):
                                  params: EnvParams,
                                  key: chex.PRNGKey = None,
                                  ) -> Tuple[chex.Array, chex.Array]:
-        reward = -jnp.abs(state_tp1.x - params.fixed_point) ** 2
+        reward = -jnp.abs(state_tp1.x - TentMapCSCA.target_obs(self, params)[0]) ** 2
 
         return reward, jnp.array(False)
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.array((params.fixed_point,))
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()
@@ -185,6 +188,9 @@ class TentMapDSDA(TentMapCSDA):
 
     def get_obs(self, state: EnvState, key=None) -> chex.Array:
         return jnp.array((self._projection(state.x),))
+
+    def target_obs(self, params: EnvParams) -> chex.Array:
+        return jnp.array((self._projection(params.fixed_point),))
 
     def observation_space(self, params: EnvParams) -> spaces.Discrete:
         return spaces.Discrete(self.discretisation)
