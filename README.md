@@ -149,11 +149,11 @@ Lyapunov times fit in an episode, the Kaplan–Yorke dimension, and the returns 
 | `Pendulum-v0` | Reference | ODE | Conservative | Autonomous | N/A | Regular | 0.000342 | 0.00683 | 146 | 0.342 | 2 | -6.04e+03 | -7.1e+03 |
 | `WetChicken-v0` | Reference | Map | Stochastic | Autonomous | N/A | Stochastic (not assessed) | – | – | – | – | – | -1.85e+03 | -1.77e+03 |
 | `ABCFlow-v0` | Navigate | ODE | Conservative | Autonomous | Non-hyperbolic | Mixed (2/4 chaotic) | 0.00215 | 0.043 | 23.2 | 21.5 | 3 | -100 | -91.9 |
-| `BickleyJetFlow-v0` | Navigate | ODE | Conservative | Forced | Non-hyperbolic | Mixed (2/4 chaotic) | 0.000861 | 0.00861 | 116 | 0.431 | 2 | 5 | 5 |
-| `Chua-v0` | Suppress | ODE | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.00461 | 0.461 | 2.17 | 92.2 | 2.11 | 7.9e+03 | 7.88e+03 |
-| `DoubleGyreFlow-v0` | Navigate | ODE | Conservative | Forced | Non-hyperbolic | Chaotic | 0.0105 | 0.105 | 9.5 | 21.1 | 2 | 4.93 | -3.33 |
+| `BickleyJetFlow-v0` | Navigate | ODE | Conservative | Forced | Non-hyperbolic | Mixed (2/4 chaotic) | 0.000861 | 0.00861 | 116 | 0.431 | 2 | -5 | -5 |
+| `Chua-v0` | Suppress | ODE | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.00461 | 0.461 | 2.17 | 92.2 | 2.11 | 8.84e+03 | 8.82e+03 |
+| `DoubleGyreFlow-v0` | Navigate | ODE | Conservative | Forced | Non-hyperbolic | Chaotic | 0.0105 | 0.105 | 9.5 | 21.1 | 2 | 4.94 | -3.32 |
 | `KS-v0` | Suppress | PDE | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.00278 | 0.0556 | 18 | 27.8 | – | -1.41e+05 | -1.2e+05 |
-| `Lorenz63-v0` | Suppress | ODE | Dissipative | Autonomous | Singular hyperbolic | Chaotic | 0.00896 | 0.896 | 1.12 | 179 | 2.06 | 7.41e+03 | 7.36e+03 |
+| `Lorenz63-v0` | Suppress | ODE | Dissipative | Autonomous | Singular hyperbolic | Chaotic | 0.00901 | 0.901 | 1.11 | 180 | 2.06 | 8.06e+03 | 8.29e+03 |
 | `Rossler-v0` | Suppress | ODE | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.00113 | 0.0565 | 17.7 | 11.3 | 2.01 | 4.56e+03 | 4.4e+03 |
 | `HenonMap-v0` | Suppress | Map | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.42 | – | 2.38 | 420 | 1.26 | 466 | 460 |
 | `IkedaMap-v0` | Suppress | Map | Dissipative | Autonomous | Non-hyperbolic | Chaotic | 0.514 | – | 1.95 | 1.03e+03 | 1.71 | 871 | 177 |
@@ -163,6 +163,7 @@ Lyapunov times fit in an episode, the Kaplan–Yorke dimension, and the returns 
 | `CatMap-v0` | Suppress | Map | Conservative | Autonomous | Hyperbolic | Chaotic | 0.962 | – | 1.04 | 962 | 2 | 393 | 393 |
 | `StandardMap-v0` | Suppress | Map | Conservative | Autonomous | Non-hyperbolic | Chaotic | 0.133 | – | 7.53 | 133 | 2 | 438 | 317 |
 | `SkewProduct-v0` | Navigate | Map | Non-invertible | Forced | Hyperbolic | Chaotic | 0.688 | – | 1.45 | 688 | 1.99 | 376 | 362 |
+| `FluidicPinball-v0` | Suppress | PDE | Dissipative | Autonomous | Unknown | Periodic | -inf | – | – | -inf | – | 397 | 381 |
 <!-- dynamics-table:end -->
 
 For CFD-scale flow control we wrap [HydroGym](https://github.com/dynamicslab/hydrogym) rather than reimplementing it.

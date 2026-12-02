@@ -21,8 +21,13 @@ class EnvParams:
     m0: float = -1.143
     m1: float = -0.714
 
-    max_control: float = 2.0  # 5.0  # alpha perturbation bound
-    maximum_max_control: float = struct.field(False, default=2.0)  # maximum to ensure correct scaling
+    max_control: float = 0.05  # diode slope perturbation bound
+    maximum_max_control: float = struct.field(False, default=0.05)  # maximum to ensure correct scaling
+
+    @property
+    def outer_equilibrium(self) -> float:
+        """x of P+, where -x = f(x) on the outer branch x >= 1: (m1 + 1) x = m1 - m0"""
+        return (self.m1 - self.m0) / (self.m1 + 1.0)
 
 
 class ChuaCSCA(base_env.BaseEnvironment):
@@ -35,12 +40,15 @@ class ChuaCSCA(base_env.BaseEnvironment):
     with piecewise-linear nonlinearity:
       f(x) = m1*x + 0.5*(m0 - m1)*(|x+1| - |x-1|)
 
-    Control u perturbs alpha: alpha_eff = alpha + u (clipped).
+    target: "p_plus" or "p_minus" (default P+), the outer equilibria (+-k, 0, -+k), k = (m1 - m0) / (m1 + 1)
+    "origin" is the hovering variant: f = m0 x
     """
 
-    def __init__(self, num_actions: int = 2, solver=utils.rk4_step, **env_kwargs):
+    def __init__(self, num_actions: int = 2, target: str = "p_plus", solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
+
+        self.target: str = target
 
         self.dt: float = 0.01
         self.horizon: int = 200
@@ -56,7 +64,8 @@ class ChuaCSCA(base_env.BaseEnvironment):
         self.random_start: bool = True
         self.random_start_low: chex.Array = jnp.array([-1.0, -0.1, -1.0], dtype=jnp.float64)
         self.random_start_high: chex.Array = jnp.array([1.0, 0.1, 1.0], dtype=jnp.float64)
-        self.reward_scale: float = 2.0  # mean distance of the uncontrolled attractor from the fixed point
+        # mean distance of the uncontrolled attractor from the target, 2.08 from the origin and 2.54 from P+-
+        self.reward_scale: float = 2.0 if target == "origin" else 2.5
 
     @property
     def default_params(self) -> EnvParams:
@@ -86,16 +95,17 @@ class ChuaCSCA(base_env.BaseEnvironment):
                 done,
                 {})
 
-    def _f_nl(self, x: chex.Array, params: EnvParams) -> chex.Array:
-        m0, m1 = params.m0, params.m1
+    def _f_nl(self, x: chex.Array, m0: chex.Numeric, m1: chex.Numeric) -> chex.Array:
         return m1 * x + 0.5 * (m0 - m1) * (jnp.abs(x + 1.0) - jnp.abs(x - 1.0))
 
     def _f(self, t: float, x: chex.Array, u: chex.Array, params: EnvParams) -> chex.Array:
         X, Y, Z = x[0], x[1], x[2]
-        fx = self._f_nl(X, params)
-        dx = (params.alpha + u[0]) * (Y - X - fx)
+        u = jnp.atleast_1d(u)
+        m1_control = u[1] if self.num_actions > 1 else 0.0
+        fx = self._f_nl(X, params.m0 + u[0], params.m1 + m1_control)
+        dx = params.alpha * (Y - X - fx)
         dy = X - Y + Z
-        dz = -(params.beta + u[1]) * Y
+        dz = -params.beta * Y
         return jnp.array([dx, dy, dz], dtype=jnp.float64)
 
     def reset_env(self, params: EnvParams, key: chex.PRNGKey) -> Tuple[chex.Array, EnvState]:
@@ -122,7 +132,12 @@ class ChuaCSCA(base_env.BaseEnvironment):
         return reward, boundary_done
 
     def target_obs(self, params: EnvParams) -> chex.Array:
-        return jnp.zeros(3, dtype=jnp.float64)
+        if self.target == "origin":
+            return jnp.zeros(3, dtype=jnp.float64)
+
+        k = params.outer_equilibrium if self.target == "p_plus" else -params.outer_equilibrium
+
+        return jnp.array((k, 0.0, -k), dtype=jnp.float64)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()

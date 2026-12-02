@@ -30,12 +30,16 @@ class Lorenz63CSCA(base_env.BaseEnvironment):
       y' = x (rho - z) - y
       z' = x y - beta z
 
-    Control u perturbs rho: rho_eff = rho + u (clipped).
+    target: "c_plus" or "c_minus" (default C+), the equilibria (+-sqrt(beta (rho - 1)), +-sqrt(beta (rho - 1)), rho - 1)
+    where the controls act to first order to stabilise the map
+    "origin" is a hovering variant
     """
 
-    def __init__(self, random_start: bool = True, solver=utils.rk4_step, **env_kwargs):
+    def __init__(self, random_start: bool = True, target: str = "c_plus", solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
+
+        self.target: str = target
 
         self.dt: float = 0.01
         self.horizon: int = 200
@@ -51,7 +55,8 @@ class Lorenz63CSCA(base_env.BaseEnvironment):
         self.random_start: bool = random_start
         self.random_start_low: chex.Array = jnp.array([-10.0, -10.0, 0.0], dtype=jnp.float64)
         self.random_start_high: chex.Array = jnp.array([10.0, 10.0, 30.0], dtype=jnp.float64)
-        self.reward_scale: float = 25.0  # mean distance of the uncontrolled attractor from the fixed point
+        # mean distance of the uncontrolled attractor from the target, 26.2 from the origin and 17.7 from C+-
+        self.reward_scale: float = 25.0 if target == "origin" else 17.5
 
     @property
     def default_params(self) -> EnvParams:
@@ -112,7 +117,13 @@ class Lorenz63CSCA(base_env.BaseEnvironment):
         return reward, boundary_done
 
     def target_obs(self, params: EnvParams) -> chex.Array:
-        return jnp.zeros(3, dtype=jnp.float64)
+        if self.target == "origin":
+            return jnp.zeros(3, dtype=jnp.float64)
+
+        sign = 1.0 if self.target == "c_plus" else -1.0
+        q = jnp.sqrt(params.beta * (params.rho - 1.0))
+
+        return jnp.array((sign * q, sign * q, params.rho - 1.0), dtype=jnp.float64)
 
     def action_convert(self, action: chex.Numeric, params: EnvParams) -> chex.Numeric:
         return jnp.clip(action, -params.max_control, params.max_control).squeeze()
