@@ -16,19 +16,24 @@ class EnvState(base_env.EnvState):
 @struct.dataclass
 class EnvParams:
     max_speed: float = 8.0
-    maximum_max_speed: float = struct.field(False, default=8.0)  # maximum to ensure correct scaling
+    maximum_max_speed: float = struct.field(False, default=8.0)
     gravity: float = 10.0
     mass: float = 1.0
     length: float = 1.0
 
     max_torque: float = 2.0
-    maximum_max_torque: float = struct.field(False, default=2.0)  # maximum to ensure correct scaling
+    maximum_max_torque: float = struct.field(False, default=2.0)
 
 
 class PendulumCSDA(base_env.BaseEnvironment):
+    """
+    swing_up=True: starts anywhere on the circle, reward -cost, never terminates
+    swing_up=False: starts near upright, reward exp(-cost) in (0, 1] and terminates past theta_threshold(params)
+    """
 
-    def __init__(self, **env_kwargs):
+    def __init__(self, swing_up: bool = True, **env_kwargs):
         super().__init__(**env_kwargs)
+        self.swing_up: bool = swing_up
 
         self.dt: float = 0.05
         self.horizon: int = 200
@@ -73,8 +78,15 @@ class PendulumCSDA(base_env.BaseEnvironment):
     def _angle_normalise(x):
         return ((x + jnp.pi) % (2 * jnp.pi)) - jnp.pi
 
+    def theta_threshold(self, params: EnvParams) -> chex.Numeric:
+        """
+        theta_ddot = 3 g / (2 l) sin(theta) + 3 u / (m l^2), torque holds the pole at rest only when
+        |sin(theta)| <= 2 max_torque / (m g l), 23.6 degrees
+        """
+        return jnp.arcsin(jnp.minimum(2 * params.max_torque / (params.mass * params.gravity * params.length), 1.0))
+
     def reset_env(self, params: EnvParams, key: chex.PRNGKey) -> Tuple[chex.Array, EnvState]:
-        high = jnp.array([jnp.pi, 1])
+        high = jnp.array([jnp.pi, 1]) if self.swing_up else jnp.array([0.05, 0.05])
         init_state = jrandom.uniform(key, shape=(2,), minval=-high, maxval=high)
         state = EnvState(theta=init_state[0],
                          theta_dot=init_state[1],
@@ -95,7 +107,13 @@ class PendulumCSDA(base_env.BaseEnvironment):
                  + 0.1 * (state_tp1.theta_dot - target[1]) ** 2
                  + 0.001 * (action_t ** 2))
 
-        return -costs, jnp.array(False)
+        if self.swing_up:
+            return -costs, jnp.array(False)
+
+        # in (0, 1] as balance can fail so falling early forfeits reward
+        fallen = jnp.abs(self._angle_normalise(state_tp1.theta - target[0])) > self.theta_threshold(params)
+
+        return jnp.exp(-costs), fallen
 
     def target_obs(self, params: EnvParams) -> chex.Array:
         return jnp.zeros(2)  # upright at rest

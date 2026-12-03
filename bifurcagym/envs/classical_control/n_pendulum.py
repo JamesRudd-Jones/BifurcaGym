@@ -18,13 +18,15 @@ class EnvState(base_env.EnvState):
 class EnvParams:
     # for now links are standardised to be the same
     max_speed: float = 60.0
-    maximum_max_speed: float = struct.field(False, default=60.0)  # maximum to ensure correct scaling
+    maximum_max_speed: float = struct.field(False, default=60.0)
     gravity: float = 10.0
     mass: float = 1.0
     length: float = 1.0
 
     max_torque: float = 2.0
-    maximum_max_torque: float = struct.field(False, default=2.0)  # maximum to ensure correct scaling
+    maximum_max_torque: float = struct.field(False, default=2.0)
+
+    theta_threshold: float = 0.1
 
 
 class NPendulumCSDA(base_env.BaseEnvironment):
@@ -36,9 +38,10 @@ class NPendulumCSDA(base_env.BaseEnvironment):
     autodiff, see kinetic_energy and potential_energy
     """
 
-    def __init__(self, n_links: int=2, solver=utils.rk4_step, **env_kwargs):
+    def __init__(self, n_links: int=2, swing_up: bool = True, solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
+        self.swing_up: bool = swing_up
 
         self.dt: float = 0.05
         self.horizon: int = 200
@@ -157,13 +160,14 @@ class NPendulumCSDA(base_env.BaseEnvironment):
         return ((x + jnp.pi) % (2 * jnp.pi)) - jnp.pi
 
     def reset_env(self, params: EnvParams, key: chex.PRNGKey) -> Tuple[chex.Array, EnvState]:
-        high_theta = jnp.pi * 0.5
-        high_thdot = 1.0
+        high_theta = jnp.pi * 0.5 if self.swing_up else 0.01
+        high_thdot = 1.0 if self.swing_up else 0.01
+        start = jnp.zeros(self.n_links) if self.swing_up else self.target_obs(params)[:self.n_links]
         key1, key2 = jrandom.split(key)
-        theta_init = jrandom.uniform(key1, shape=(self.n_links,), minval=-high_theta, maxval=high_theta)
+        theta_init = start + jrandom.uniform(key1, shape=(self.n_links,), minval=-high_theta, maxval=high_theta)
         thdot_init = jrandom.uniform(key2, shape=(self.n_links,), minval=-high_thdot, maxval=high_thdot)
 
-        state = EnvState(theta=theta_init,
+        state = EnvState(theta=self._angle_normalise(theta_init),
                          theta_dot=thdot_init,
                          time=0)
 
@@ -182,8 +186,15 @@ class NPendulumCSDA(base_env.BaseEnvironment):
         cost_vel = 0.1 * jnp.sum((state_tp1.theta_dot - target[self.n_links:]) ** 2)
         action_vec = self.action_convert(input_action_t, params)
         cost_action = 0.001 * jnp.sum(action_vec ** 2)
+        cost = cost_angles + cost_vel + cost_action
 
-        return -(cost_angles + cost_vel + cost_action), jnp.array(False)
+        if self.swing_up:
+            return -cost, jnp.array(False)
+
+        # in (0, 1] as balance can fail so falling early forfeits reward
+        deviation = self._angle_normalise(angle_abs_tp1 - jnp.cumsum(target[:self.n_links]))
+
+        return jnp.exp(-cost), jnp.any(jnp.abs(deviation) > params.theta_threshold)
 
     def target_obs(self, params: EnvParams) -> chex.Array:
         return jnp.zeros(2 * self.n_links).at[0].set(jnp.pi)

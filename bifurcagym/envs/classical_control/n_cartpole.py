@@ -30,13 +30,20 @@ class EnvParams:
     force_mag: float = 10.0
 
     x_threshold: float = 2.0
-    maximum_x_threshold: float = struct.field(False, default=2.0)  # maximum to ensure correct scaling
+    maximum_x_threshold: float = struct.field(False, default=2.0)
+    theta_threshold: float = 12 * 2 * jnp.pi / 360  # balance only, on every pole's angle from vertical, as CartPole
 
 
 class NCartPoleCSDA(base_env.BaseEnvironment):
-    def __init__(self, num_poles: int = 2, solver=utils.rk4_step, **env_kwargs):
+    """
+    swing_up=True: starts hanging down and only terminates when goes beyond edges of the track
+    swing_up=False: starts near upright and also terminates once any pole's absolute angle passes theta_threshold
+    """
+
+    def __init__(self, num_poles: int = 2, swing_up: bool = True, solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
+        self.swing_up: bool = swing_up
 
         self.dt: float = 0.1
         self.horizon: int = 25
@@ -44,7 +51,6 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         self.num_poles: int = num_poles
         self.substeps: int = 2
 
-        # obs is (x, x_dot, thetas, theta_dots) so only the thetas wrap
         self.periodic_dim: chex.Array = jnp.concatenate((jnp.zeros(2), jnp.ones(self.num_poles), jnp.zeros(self.num_poles)))
 
         self.action_array: chex.Array = jnp.array((0.0, 1.0, -1.0))
@@ -177,9 +183,8 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         init_state_cart = jrandom.normal(key, shape=(2,)) * scale + loc
 
         key, _key = jrandom.split(key)
-        # Hanging straight down, angles are relative so only the base joint is at pi (pi on every joint folds the poles)
-        hanging = jnp.zeros(self.num_poles).at[0].set(jnp.pi)
-        init_state_thetas = jrandom.normal(_key, shape=(self.num_poles,)) * 0.02 + hanging
+        start = jnp.zeros(self.num_poles).at[0].set(jnp.pi if self.swing_up else 0.0)
+        init_state_thetas = jrandom.normal(_key, shape=(self.num_poles,)) * 0.02 + start
 
         key, _key = jrandom.split(key)
         init_state_theta_dots = jrandom.normal(_key, shape=(self.num_poles,)) * 0.02 + 0.0
@@ -215,8 +220,10 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         reward = jnp.exp(-0.5 * squared_distance / squared_sigma)
 
         out_of_bounds = jnp.logical_or(state_tp1.x < -params.x_threshold, state_tp1.x > params.x_threshold)
+        fallen = jnp.logical_and(not self.swing_up,
+                                 jnp.any(jnp.abs(self._angle_normalise(abs_angles)) > params.theta_threshold))
 
-        return reward, out_of_bounds
+        return reward, jnp.logical_or(out_of_bounds, fallen)
 
     def target_obs(self, params: EnvParams) -> chex.Array:
         return jnp.zeros(2 + 2 * self.num_poles)  # centred with all poles upright at rest

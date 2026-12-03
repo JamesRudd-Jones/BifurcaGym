@@ -30,8 +30,8 @@ class EnvParams:
     force_mag: float = 10.0
 
     x_threshold: float = 2.0
-    maximum_x_threshold: float = struct.field(False, default=2.0)  # maximum to ensure correct scaling
-    theta_threshold: float = 12 * 2 * jnp.pi / 360
+    maximum_x_threshold: float = struct.field(False, default=2.0)
+    theta_threshold: float = 12 * 2 * jnp.pi / 360  # balance only
 
     @property
     def mass_total(self) -> chex.Numeric:
@@ -43,9 +43,15 @@ class EnvParams:
 
 
 class CartPoleCSDA(base_env.BaseEnvironment):
-    def __init__(self, solver=utils.rk4_step, **env_kwargs):
+    """
+    swing_up=True: starts hanging down and only terminates when goes beyond edges of the track
+    swing_up=False balances: starts near upright and also terminates once the pole passes theta_threshold
+    """
+
+    def __init__(self, swing_up: bool = True, solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
+        self.swing_up: bool = swing_up
 
         self.dt: float = 0.1
         self.horizon: int = 25
@@ -120,11 +126,7 @@ class CartPoleCSDA(base_env.BaseEnvironment):
         return ((x + jnp.pi) % (2 * jnp.pi)) - jnp.pi
 
     def reset_env(self, params: EnvParams, key: chex.PRNGKey) -> Tuple[chex.Array, EnvState]:
-        # loc = jnp.array([0.0, 0.0, jnp.pi, 0.0])
-        # TODO the above is for swing up
-        loc = jnp.array([0.0, 0.0, 0.0, 0.0])
-        # TODO this is for no swing up
-
+        loc = jnp.array([0.0, 0.0, jnp.pi if self.swing_up else 0.0, 0.0])  # hanging or upright
         scale = jnp.array([0.02, 0.02, 0.02, 0.02])
         init_state = jrandom.normal(key, shape=(4,)) * scale + loc
         state = EnvState(x=init_state[0],
@@ -150,20 +152,10 @@ class CartPoleCSDA(base_env.BaseEnvironment):
         squared_sigma = 0.25 ** 2
         reward = jnp.exp(-0.5 * squared_distance / squared_sigma)
 
-        done1 = jnp.logical_or(state_tp1.x < -params.x_threshold,  # TODO state_t or state_tp1
-                               state_tp1.x > params.x_threshold)
+        off_track = jnp.logical_or(state_tp1.x < -params.x_threshold, state_tp1.x > params.x_threshold)
+        fallen = jnp.logical_and(not self.swing_up, jnp.abs(state_tp1.theta) > params.theta_threshold)
 
-        # done2 = jnp.logical_or(state_tp1.theta < -self.theta_threshold,
-        #                        state_tp1.theta > self.theta_threshold,
-        #                        )
-        # TODO the above is for no swingup
-
-        done2 = False
-        # TODO the above is for swingup
-
-        done = jnp.logical_or(done1, done2)
-
-        return reward, done
+        return reward, jnp.logical_or(off_track, fallen)
 
     def target_obs(self, params: EnvParams) -> chex.Array:
         return jnp.zeros(4)  # centred upright at rest
