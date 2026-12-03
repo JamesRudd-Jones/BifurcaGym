@@ -26,7 +26,7 @@ class EnvParams:
     max_torque: float = 2.0
     maximum_max_torque: float = struct.field(False, default=2.0)
 
-    theta_threshold: float = 0.1
+    theta_threshold: float = 0.04
 
 
 class NPendulumCSDA(base_env.BaseEnvironment):
