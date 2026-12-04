@@ -49,6 +49,10 @@ dev = [
     "pytest-xdist>=3.5.0",
 ]
 
+[tool.pdm.resolution.overrides]
+# 9.29.0.40 has only a win_amd64 wheel (4 Dec 2026), so struggling to get a lock for linux
+nvidia-cudnn-cu12 = ">=9.10.2.21,<9.29"
+
 [build-system]
 requires = ["pdm-backend"]
 build-backend = "pdm.backend"
