@@ -15,6 +15,7 @@ from bifurcagym import spaces
 
 _WRAPPER_ATTRS = ("_wrapped_metrics_env",
                   "_wrapped_autoreset_env",
+                  "_wrapped_action_repeat_env",
                   "_wrapped_normalised_env",
                   )
 

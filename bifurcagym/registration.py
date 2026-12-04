@@ -30,7 +30,8 @@ from bifurcagym.envs.fluid_control import (fluidic_pinball,
                                            )
 from bifurcagym.envs.locomotion import (mujoco_locomotion,
                                         )
-from bifurcagym.wrappers import (AutoResetWrapper,
+from bifurcagym.wrappers import (ActionRepeatWrapper,
+                                 AutoResetWrapper,
                                  MetricsWrapper,
                                  NormalisedWrapperCSDA,
                                  NormalisedWrapperCSCA,
@@ -47,6 +48,7 @@ def make(env_id: str,
          autoreset: bool=False,
          metrics: bool=False,
          metrics_window: int=1000,
+         action_repeat: int=1,
          x64: bool=True,
          **env_kwargs):
     global _selected_x64
@@ -327,7 +329,10 @@ def make(env_id: str,
         else:
             raise ValueError("No Normalising Wrapper for Discrete State Continuous Action.")
 
-
+    # # # Holds each action for action_repeat steps, the agent's control rate on a fixed base dt
+    ####################################################################################################################
+    if action_repeat > 1:
+        env = ActionRepeatWrapper(env, action_repeat)
 
     # # # Enables an autoresetting environment that works well with jax.lax.scan, but not necessary for a for loop with
     # conditionals that can't be Jitted

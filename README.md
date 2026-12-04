@@ -104,10 +104,10 @@ available (it is also unavailable for discrete state versions, as observations a
 | Environment | ID | State Space | Action Space | Obs Dim | Action Dim | Reference |
 |:--|:--|:--:|:--:|:--:|:--:|:--|
 | Acrobot | `Acrobot-v0` | C | D/C | 6 | 1 | [Code](https://github.com/RobertTLange/gymnax/blob/main/gymnax/environments/classic_control/acrobot.py); [Paper](http://users.cms.caltech.edu/~murray/preprints/erl-M91-46.pdf) |
-| Cartpole | `CartPole-v0` | C | D/C | 4 | 1 | [Code](https://github.com/fusion-ml/trajectory-information-rl); [Paper](https://ieeexplore.ieee.org/document/6313077) |
-| N Cartpole | `NCartPole-v0` | C | D/C | 6 | 1 | [Info](https://sharpneat.sourceforge.io/research/cart-pole/cart-pole-equations.html) |
-| N Pendulum | `NPendulum-v0` | C | D/C | 4 | 1 |  |
-| Pendulum | `Pendulum-v0` | C | D/C | 2 | 1 | [Code](https://github.com/fusion-ml/trajectory-information-rl) |
+| Cartpole (swing up, or balance with `swing_up=False`) | `CartPole-v0` | C | D/C | 4 | 1 | [Code](https://github.com/fusion-ml/trajectory-information-rl); [Paper](https://ieeexplore.ieee.org/document/6313077) |
+| N Cartpole (`num_poles` poles, default 2; swing up, or balance with `swing_up=False`) | `NCartPole-v0` | C | D/C | 2 + 2N | 1 | [Info](https://sharpneat.sourceforge.io/research/cart-pole/cart-pole-equations.html) |
+| N Pendulum (`n_links` links, default 2; swing up, or balance with `swing_up=False`) | `NPendulum-v0` | C | D/C | 2N | 1 |  |
+| Pendulum (swing up, or balance with `swing_up=False`) | `Pendulum-v0` | C | D/C | 2 | 1 | [Code](https://github.com/fusion-ml/trajectory-information-rl) |
 | Wet Chicken | `WetChicken-v0` | D/C | D/C | 2 | 2 | [Code](https://github.com/LAVA-LAB/improved_spi/blob/main/wetChicken.py); [Paper](https://www.tu-ilmenau.de/fileadmin/Bereiche/IA/neurob/Publikationen/conferences_int/2009/Hans-ICANN-2009.pdf) |
 | Arnold–Beltrami–Childress Flow | `ABCFlow-v0` | C | D/C | 3 | 3 | [Info](https://en.wikipedia.org/wiki/Arnold%E2%80%93Beltrami%E2%80%93Childress_flow) |
 | Bickley Jet Flow | `BickleyJetFlow-v0` | C | D/C | 3 | 2 | [Info](https://en.wikipedia.org/wiki/Bickley_jet) |

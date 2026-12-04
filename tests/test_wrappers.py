@@ -4,6 +4,9 @@ under a fixed tolerance say nothing about whether a wrapper is correct: it eithe
 So the wrapped state, reward and done trajectories are compared bitwise with the bare env fed exactly the action the
 wrapper passes on, and the obs, delta_obs and action maps are checked to within a few ulps of their scale.
 """
+import math
+
+import bifurcagym
 import chex
 import jax
 import jax.numpy as jnp
@@ -11,7 +14,7 @@ import jax.random as jrandom
 import numpy as np
 import pytest
 
-from bifurcagym.wrappers import AutoResetWrapper, MetricsWrapper, autoreset_wrapper
+from bifurcagym.wrappers import ActionRepeatWrapper, AutoResetWrapper, MetricsWrapper, autoreset_wrapper
 from bifurcagym.wrappers.metrics_wrapper import MetricsEnvState
 from bifurcagym.wrappers.normalised_wrapper import NormalisedEnvCSCA
 from bifurcagym import analysis, spaces
@@ -325,14 +328,16 @@ def test_pendulum_delta_is_the_rotation(theta, theta_dot):
 
 def test_cartpole_delta_does_not_alias_fast_spins():
     """
-    A spin of over half a turn in one step (dt = 0.1) is reported in full. The shortest signed difference would alias
-    it into a rotation the other way, random control reached 0.45 (CartPole) and 0.5 (NCartPole) of a turn per step
+    A spin of over half a turn in one step is reported in full. The shortest signed difference would alias it into a
+    rotation the other way, random control reached 0.45 (CartPole, at its old dt = 0.1) and 0.5 (NCartPole) of a turn
+    per step
     """
-    theta_dot = 40.0
+    dt = bifurcagym.make("CartPole-v0", cont_state=True, cont_action=True)[0].dt
+    theta_dot = 4.0 / dt  # 4 rad, past half a turn, in one step
     _, nobs, delta = _step_from_obs("CartPole-v0", (0.0, 0.0, 3.0, theta_dot))
     assert delta[2] > np.pi
     lo, hi = sorted((theta_dot, nobs[3]))
-    assert 0.9 * lo * 0.1 < delta[2] < 1.1 * hi * 0.1, "the delta must be the integrated rotation"
+    assert 0.9 * lo * dt < delta[2] < 1.1 * hi * dt, "the delta must be the integrated rotation"
 
 
 def test_map_deltas_are_the_lift():
@@ -573,3 +578,64 @@ def test_metrics_window_must_be_positive():
     env, _ = make_or_skip("LogisticMap-v0", True, True)
     with pytest.raises(ValueError):
         MetricsWrapper(env, window=0)
+
+
+# # # Action repeat wrapper
+########################################################################################################################
+def _manual_repeat(env, action, state, params, key, repeat):
+    """The bare env held for repeat steps: first key unchanged, then fold_in(key, i), stopping at the first done"""
+    obs, delta_obs, state, reward, done, info = env.step(action, state, params, key)
+
+    for i in range(1, repeat):
+        if bool(done):
+            break
+        obs, step_delta, state, step_reward, done, info = env.step(action, state, params, jrandom.fold_in(key, i))
+        delta_obs, reward = delta_obs + step_delta, reward + step_reward
+
+    return obs, delta_obs, state, reward, done, info
+
+
+@pytest.mark.parametrize("env_name, normalised", [("Pendulum-v0", True), ("Lorenz63-v0", False), ("HenonMap-v0", True)])
+def test_action_repeat_is_the_bare_env_held_for_k_steps(env_name, normalised):
+    bare, params = bifurcagym.make(env_name, cont_state=True, cont_action=True, normalised=normalised)
+    repeated, _ = bifurcagym.make(env_name, cont_state=True, cont_action=True, normalised=normalised, action_repeat=3)
+    obs, state = bare.reset(params, jrandom.key(0))
+    action = bare.action_space(params).sample(jrandom.key(1))
+
+    for step in range(4):
+        key = jrandom.key(10 + step)
+        out = repeated.step(action, state, params, key)
+        expected = _manual_repeat(bare, action, state, params, key, 3)
+        # dynamics bitwise, obs maps (the normalised wrapper's affine maps) within ulps as for the other wrappers
+        assert_bitwise(out[2:5], expected[2:5], f"{env_name} step {step} state, reward, done")
+        scale = _space_scale(bare.observation_space(params))
+        assert_ulp_close(out[0], expected[0], scale, f"{env_name} step {step} obs")
+        assert_ulp_close(out[1], expected[1], scale, f"{env_name} step {step} delta_obs", eps=_eps(out[1]) * 3)
+        # summed delta_obs is the change before wrapping, so apply_delta_obs lands on the final obs
+        assert_ulp_close(bare.apply_delta_obs(obs, out[1], params), out[0], _space_scale(bare.observation_space(params)),
+                         f"{env_name} apply_delta_obs", eps=_eps(out[0]) * 3)
+        obs, state = out[0], out[2]
+
+
+def test_action_repeat_stops_at_the_first_done_and_counts_decisions():
+    bare, params = bifurcagym.make("CartPole-v0", cont_state=True, cont_action=True, swing_up=False)
+    repeated, _ = bifurcagym.make("CartPole-v0", cont_state=True, cont_action=True, swing_up=False, action_repeat=50)
+    _, state = bare.reset(params, jrandom.key(0))
+    push = jnp.ones(1)  # full force one way, the pole falls past 12 degrees well inside 50 steps
+
+    out = repeated.step(push, state, params, jrandom.key(1))
+    expected = _manual_repeat(bare, push, state, params, jrandom.key(1), 50)
+
+    assert bool(out[4]) and bool(out[5]["terminated"]) and not bool(out[5]["truncated"])
+    assert 0 < int(out[2].time) < 50, "frozen at the step that fell, not stepped on to 50"
+    assert_bitwise(out[:5], expected[:5], "repeat through a termination")
+    assert repeated.max_steps(params) == math.ceil(bare.max_steps(params) / 50)
+    assert repeated.dt == pytest.approx(50 * bare.dt)
+
+
+def test_action_repeat_of_one_leaves_the_env_unwrapped():
+    env, _ = bifurcagym.make("Pendulum-v0", cont_state=True, cont_action=True, action_repeat=1)
+
+    assert not isinstance(env, ActionRepeatWrapper)
+    with pytest.raises(ValueError):
+        ActionRepeatWrapper(env, 0)
