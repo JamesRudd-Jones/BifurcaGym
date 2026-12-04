@@ -45,9 +45,10 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         self.solver = solver
         self.swing_up: bool = swing_up
 
-        self.dt: float = 0.1
-        self.horizon: int = 25
-        self.max_steps_in_ep: int = 500
+        # more and more poles have faster unstable modes so we must scale the control rate with the pole count
+        self.dt: float = 0.2 / (num_poles + 1)
+        self.horizon: int = round(2.5 / self.dt)
+        self.max_steps_in_ep: int = round(50.0 / self.dt)
         self.num_poles: int = num_poles
         self.substeps: int = 2
 
@@ -59,7 +60,9 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
 
     @property
     def default_params(self) -> EnvParams:
-        return EnvParams()
+        # the force accelerates the cart and every pole so we scale with the total mass
+        params = EnvParams()
+        return params.replace(force_mag=10.0 * (params.mass_cart + self.num_poles * params.mass_poles))
 
     def mass_poles(self, params: EnvParams) -> chex.Array:
         return jnp.ones(self.num_poles) * params.mass_poles

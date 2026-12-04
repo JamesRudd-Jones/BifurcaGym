@@ -53,9 +53,9 @@ class CartPoleCSDA(base_env.BaseEnvironment):
         self.solver = solver
         self.swing_up: bool = swing_up
 
-        self.dt: float = 0.1
-        self.horizon: int = 25
-        self.max_steps_in_ep: int = 500
+        self.dt: float = 0.05
+        self.horizon: int = 50
+        self.max_steps_in_ep: int = 1000
         self.substeps: int = 2
 
         self.periodic_dim: chex.Array = jnp.array((0, 0, 1, 0))  # theta wraps on [-pi, pi)

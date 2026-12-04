@@ -26,7 +26,7 @@ class EnvParams:
     max_torque: float = 2.0
     maximum_max_torque: float = struct.field(False, default=2.0)
 
-    theta_threshold: float = 0.04
+    theta_threshold: float = 0.07
 
 
 class NPendulumCSDA(base_env.BaseEnvironment):
@@ -58,7 +58,10 @@ class NPendulumCSDA(base_env.BaseEnvironment):
 
     @property
     def default_params(self) -> EnvParams:
-        return EnvParams()
+        # gravity's torque at the base grows as n^2 (n m at height n L / 2), so we also scale the torque to keep the
+        # ratio of 2 max_torque / (m g l) = 0.4. Therefore is 2 Nm for 1 link, 8 for 2, 18 for 3, etc etc
+        max_torque = 2.0 * self.n_links ** 2
+        return EnvParams(max_torque=max_torque, maximum_max_torque=max_torque)
 
     def step_env(self,
                  input_action: chex.Numeric,
