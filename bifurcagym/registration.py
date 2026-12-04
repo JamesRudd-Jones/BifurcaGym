@@ -2,6 +2,7 @@ import jax
 
 from bifurcagym.envs.classical_control import (acrobot,
                                                cartpole,
+                                               deep_sea,
                                                n_cartpole,
                                                n_pendulum,
                                                pendulum,
@@ -114,6 +115,14 @@ def make(env_id: str,
             env = wet_chicken.WetChickenDSDA(**env_kwargs)
         else:
             raise ValueError("No Discrete State Continuous Action version.")
+
+    elif env_id == "DeepSea-v0":
+        if not cont_state and not cont_action:
+            env = deep_sea.DeepSeaDSDA(**env_kwargs)
+        elif cont_state:
+            raise ValueError("No Continuous State version.")
+        else:
+            raise ValueError("No Continuous Action version.")
 
 
 
@@ -355,6 +364,7 @@ registered_envs = ["Acrobot-v0",
                    "NPendulum-v0",
                    "Pendulum-v0",
                    "WetChicken-v0",
+                   "DeepSea-v0",
                    "ABCFlow-v0",
                    "BickleyJetFlow-v0",
                    "Chua-v0",

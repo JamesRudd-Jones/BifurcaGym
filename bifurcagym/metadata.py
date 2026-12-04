@@ -10,6 +10,7 @@ ROLES = ("suppress",         # stabilise an unstable fixed point or orbit embedd
          "control-induced",  # the uncontrolled system settles, chaos comes from actuation or feedback
          "tipping",          # steer into the right basin of attraction, not necessarily chaotic
          "reference",        # the same kind of task without chaos, for controlled comparisons
+         "diagnostic",       # a standard RL unit test for the agents (DeepSea for deep exploration), not chaotic
          )
 TIME_STRUCTURES = ("map",
                    "ODE",
@@ -59,6 +60,8 @@ ENV_METADATA = {
                                "single pendulum, integrable, the non-chaotic counterpart of NPendulum"),
     "WetChicken-v0": EnvMetadata("reference", "map", "stochastic", "autonomous", "n/a", False,
                                  "unpredictable from noise, not chaos"),
+    "DeepSea-v0": EnvMetadata("diagnostic", "map", "non-invertible", "autonomous", "n/a", False,
+                              "bsuite's deep exploration test, a finite grid, the walls merge states"),
 
 
 

@@ -50,7 +50,8 @@ computation as well as for using the reward function if we do not look to learn 
 
 ## Installation
 
-BifurcaGym uses [PDM](https://pdm-project.org) and Python 3.11 or 3.12.
+BifurcaGym uses [PDM](https://pdm-project.org), Python 3.12 and JAX 0.12. The GPU install needs an NVIDIA driver 525 or
+newer.
 
 ```bash
 pdm install                   # CPU
