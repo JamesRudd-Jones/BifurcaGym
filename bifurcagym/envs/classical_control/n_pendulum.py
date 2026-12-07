@@ -80,6 +80,7 @@ class NPendulumCSDA(base_env.BaseEnvironment):
         new_theta_dot = xf[self.n_links:]
 
         new_theta = self._angle_normalise(unwrapped_theta)
+        # TODO if necessary in future add quadratic air drag on the links (torque -c * theta_dot * |theta_dot|) rather than clip to prevent the explosion
         new_theta_dot = jnp.clip(new_theta_dot, -params.max_speed, params.max_speed)
 
         new_state = EnvState(theta=new_theta, theta_dot=new_theta_dot, time=state.time+1)

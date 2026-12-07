@@ -50,7 +50,9 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         self.horizon: int = round(2.5 / self.dt)
         self.max_steps_in_ep: int = round(50.0 / self.dt)
         self.num_poles: int = num_poles
-        self.substeps: int = 2
+        self.substeps: int = 8
+        # TODO if necessary in future add quadratic air drag on the poles (torque -c * theta_dot * |theta_dot|) rather than clip to prevent the explosion
+        self.max_speeds: chex.Array = jnp.concatenate((jnp.array((15.0,)), jnp.full(num_poles, 25.0 * (num_poles + 1))))
 
         self.periodic_dim: chex.Array = jnp.concatenate((jnp.zeros(2), jnp.ones(self.num_poles), jnp.zeros(self.num_poles)))
 
@@ -93,7 +95,7 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
 
         n_dof = self.num_poles + 1
         new_q = xf[:n_dof]
-        new_q_dot = xf[n_dof:]
+        new_q_dot = jnp.clip(xf[n_dof:], -self.max_speeds, self.max_speeds)
 
         new_state = EnvState(x=new_q[0],
                              x_dot=new_q_dot[0],
@@ -315,9 +317,9 @@ class NCartPoleCSDA(base_env.BaseEnvironment):
         return spaces.Discrete(len(self.action_array))
 
     def observation_space(self, params: EnvParams) -> spaces.Box:
-        high = jnp.concatenate((jnp.array((1.5 * params.maximum_x_threshold, 15.0)),
+        high = jnp.concatenate((jnp.array((1.5 * params.maximum_x_threshold, self.max_speeds[0])),
                                 jnp.tile(jnp.array((jnp.pi,)), self.num_poles),
-                                jnp.tile(jnp.array((25.0 * (self.num_poles + 1),)), self.num_poles)))
+                                self.max_speeds[1:]))
         return spaces.Box(-high, high, (2 + self.num_poles * 2,))
 
 
