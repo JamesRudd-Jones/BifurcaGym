@@ -34,13 +34,11 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
     mismatched slopes at the seams, and so a discontinuous v, whenever epsilon is not 0.
     """
 
-    def __init__(self, n_gyre_rows: int = 1, lipschitz_reward: bool = False, random_start: bool = False,
-                 solver=utils.rk4_step, **env_kwargs):
+    def __init__(self, n_gyre_rows: int = 1, random_start: bool = False, solver=utils.rk4_step, **env_kwargs):
         super().__init__(**env_kwargs)
         self.solver = solver
 
         self.n_gyre_rows: int = n_gyre_rows
-        self.lipschitz_reward: bool = lipschitz_reward
         self.random_start: bool = random_start
         self.start_exclusion: float = 0.3
 
@@ -138,17 +136,7 @@ class DoubleGyreFlowCSCA(base_env.BaseEnvironment):
                                  ) -> Tuple[chex.Array, chex.Array]:
         dist_tp1 = jnp.linalg.norm(jnp.array((state_tp1.x, state_tp1.y)) - self.target_obs(params)[:2])
 
-        if self.lipschitz_reward:
-            return -dist_tp1, jnp.array(False)
-
-        done = dist_tp1 < 0.1
-
-        reward = jnp.array(-0.01)  # Time penalty
-        # TODO a goal based reward or some distance metric?
-
-        reward += jax.lax.select(done, 10.0, 0.0)
-
-        return reward, done
+        return -dist_tp1, jnp.array(False)
 
     def target_obs(self, params: EnvParams) -> chex.Array:
         return jnp.array((self.goal_state[0], self.goal_state[1], jnp.nan))

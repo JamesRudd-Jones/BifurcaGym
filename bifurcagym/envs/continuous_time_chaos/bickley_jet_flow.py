@@ -39,7 +39,7 @@ class BickleyJetFlowCSCA(base_env.BaseEnvironment):
 
         self.dt: float = 0.1
         self.horizon: int = 25
-        self.max_steps_in_ep: int = 500
+        self.max_steps_in_ep: int = 1500
 
         self.action_array: chex.Array = jnp.array(((0.0, 0.0),
                                                    (-1.0, 0.0),
@@ -153,15 +153,7 @@ class BickleyJetFlowCSCA(base_env.BaseEnvironment):
 
         dist_to_target = jnp.sqrt(dx ** 2 + dy ** 2)
 
-        done = dist_to_target < 0.2
-
-        reward = jnp.array(-0.01)  # Time penalty
-        # TODO a goal based reward or some distance metric?
-
-        reward_adder = jax.lax.select(done, 10.0, 0.0)
-        reward += reward_adder
-
-        return reward, done
+        return -dist_to_target, jnp.array(False)
 
     def target_obs(self, params: EnvParams) -> chex.Array:
         return jnp.array((self.goal_state[0], self.goal_state[1], jnp.nan))  # time is free

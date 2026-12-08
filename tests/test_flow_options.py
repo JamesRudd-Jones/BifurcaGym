@@ -1,4 +1,7 @@
-"""Opt-in Double Gyre / ABC options: Lipschitz reward and random start (used in the L4DC 2027 experiments)"""
+"""
+Double Gyre / ABC options: random start, and ABC's opt-in Lipschitz reward (used in the L4DC 2027 experiments). Double
+Gyre's only reward is the Lipschitz one since 7 Dec 2026, so it is tested here without the option
+"""
 
 import jax
 import jax.numpy as jnp
@@ -42,9 +45,12 @@ def test_default_start_unchanged(env_name):
     assert jnp.allclose(state.x, 0.2, atol=1e-3) and jnp.allclose(state.y, 0.2, atol=1e-3)
 
 
-@pytest.mark.parametrize("env_name", FLOWS)
-def test_lipschitz_reward_is_minus_distance_and_never_terminates_early(env_name):
-    env, env_params = _make(env_name, lipschitz_reward=True, random_start=True)
+LIPSCHITZ = [("DoubleGyreFlow-v0", {}), ("ABCFlow-v0", {"lipschitz_reward": True})]
+
+
+@pytest.mark.parametrize("env_name, kwargs", LIPSCHITZ)
+def test_lipschitz_reward_is_minus_distance_and_never_terminates_early(env_name, kwargs):
+    env, env_params = _make(env_name, random_start=True, **kwargs)
     key = jrandom.key(1)
     _, state = env.reset(env_params, key)
 
@@ -56,9 +62,9 @@ def test_lipschitz_reward_is_minus_distance_and_never_terminates_early(env_name)
         assert not done
 
 
-@pytest.mark.parametrize("env_name", FLOWS)
-def test_lipschitz_reward_done_at_time_limit(env_name):
-    env, env_params = _make(env_name, lipschitz_reward=True)
+@pytest.mark.parametrize("env_name, kwargs", LIPSCHITZ)
+def test_lipschitz_reward_done_at_time_limit(env_name, kwargs):
+    env, env_params = _make(env_name, **kwargs)
     _, state = env.reset(env_params, jrandom.key(0))
     state = state.replace(time=env.max_steps_in_ep - 1)
     _, _, _, _, done, _ = env.step(jnp.array(0), state, env_params, jrandom.key(0))
